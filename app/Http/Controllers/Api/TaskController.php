@@ -153,25 +153,20 @@ class TaskController extends Controller
                     $this->saveAttachment($newTask, $attachment, $currentUser->id);
                 } 
                 
-                if (!empty($data['assigned_to'])) {
-                    AppNotification::create([
-                        'user_id' => $data['assigned_to'],
-                        'task_id' => $newTask->id,
-                        'title' => 'New Task Assigned',
-                        'message' => 'You have been assigned: ' . $newTask->title,
-                        'type' => 'task_assigned'
-                    ]);
-
-                    // Send Push Notification
-                    app(FcmPushService::class)->sendToUser(
-                        $data['assigned_to'],
+                $recipients = $this->notificationRecipients(
+                    [$newTask->assigned_to],
+                    $currentUser->id
+                );
+                if ($recipients) {
+                    $this->notifyTaskUsers(
+                        $recipients,
+                        $newTask->id,
                         'New Task Assigned',
                         'You have been assigned: ' . $newTask->title,
+                        'task_assigned',
                         [
-                            'task_id' => (string) $newTask->id, 
-                            'type' => 'task_assigned',
                             'status' => (string) $newTask->status,
-                            'due_date' => $newTask->due_date ? $newTask->due_date->format('Y-m-d') : ''
+                            'due_date' => $newTask->due_date ? $newTask->due_date->format('Y-m-d') : '',
                         ]
                     );
                 }
@@ -248,39 +243,92 @@ class TaskController extends Controller
             $data['completed_at'] = $data['status'] === 'Completed' ? ($task->completed_at ?? now()) : null;
         }
 
+        $actorId = $currentUser->id;
         $oldAssignee = $task->assigned_to;
+        $oldStatus = $task->status;
+        $originalValues = $task->getRawOriginal();
+        $assignmentChanged = array_key_exists('assigned_to', $data)
+            && (int) ($data['assigned_to'] ?? 0) !== (int) ($oldAssignee ?? 0);
+        $statusChanged = array_key_exists('status', $data)
+            && $data['status'] !== $oldStatus;
+        $detailsChanged = $attachment !== null;
+        foreach (['title', 'description', 'department_id', 'priority', 'due_date'] as $field) {
+            if (array_key_exists($field, $data) && ($originalValues[$field] ?? null) != $data[$field]) {
+                $detailsChanged = true;
+                break;
+            }
+        }
 
-        DB::transaction(function() use ($task, $data, $attachment, $request, $oldAssignee) {
+        DB::transaction(function() use (
+            $task,
+            $data,
+            $attachment,
+            $request,
+            $actorId,
+            $oldAssignee,
+            $assignmentChanged,
+            $statusChanged,
+            $detailsChanged
+        ) {
             $task->update($data); 
             
             if ($attachment) {
                 $this->saveAttachment($task, $attachment, $request->user()->id);
             } 
             
-            if (!empty($data['assigned_to']) && $data['assigned_to'] != $oldAssignee) {
-                AppNotification::create([
-                    'user_id' => $data['assigned_to'],
-                    'task_id' => $task->id,
-                    'title' => 'Task Assigned',
-                    'message' => 'You have been assigned: ' . $task->title,
-                    'type' => 'task_assigned'
-                ]);
-
-                $freshTask = $task->fresh();
-
-                // Send Push Notification
-                app(FcmPushService::class)->sendToUser(
-                    $data['assigned_to'],
-                    'New Task Assigned',
-                    'You have been assigned: ' . $freshTask->title,
-                    [
-                        'task_id' => (string) $freshTask->id, 
-                        'type' => 'task_assigned',
-                        'status' => (string) $freshTask->status,
-                        'due_date' => $freshTask->due_date ? $freshTask->due_date->format('Y-m-d') : ''
-                    ]
+            if ($assignmentChanged) {
+                $newAssigneeRecipients = $this->notificationRecipients(
+                    [$task->assigned_to],
+                    $actorId
                 );
-            } 
+                if ($newAssigneeRecipients) {
+                    $this->notifyTaskUsers(
+                        $newAssigneeRecipients,
+                        $task->id,
+                        'New Task Assigned',
+                        'You have been assigned: ' . $task->title,
+                        'task_assigned',
+                        ['status' => (string) $task->status]
+                    );
+                }
+
+                $previousParticipants = $this->notificationRecipients(
+                    [$task->created_by, $oldAssignee],
+                    $actorId
+                );
+                if ($previousParticipants) {
+                    $this->notifyTaskUsers(
+                        $previousParticipants,
+                        $task->id,
+                        'Task Assignment Updated',
+                        'The assignment changed for "' . $task->title . '".',
+                        'task_assignment_updated',
+                        ['status' => (string) $task->status]
+                    );
+                }
+            }
+
+            $changes = [];
+            if ($statusChanged) {
+                $changes[] = 'Status changed to ' . $task->status;
+            }
+            if ($detailsChanged) {
+                $changes[] = 'Task details were updated';
+            }
+            $recipients = $this->notificationRecipients(
+                [$task->created_by, $task->assigned_to],
+                $actorId
+            );
+            if ($changes && $recipients) {
+                $this->notifyTaskUsers(
+                    $recipients,
+                    $task->id,
+                    'Task Updated',
+                    implode('. ', $changes) . ' for "' . $task->title . '".',
+                    $statusChanged ? 'task_status' : 'task_updated',
+                    ['status' => (string) $task->status]
+                );
+            }
         });
 
         return response()->json([
@@ -298,35 +346,35 @@ class TaskController extends Controller
         ]);
         
         $data['completed_at'] = null;
-        $task->update($data);
-        
-        if ($task->creator) {
-            AppNotification::create([
-                'user_id' => $task->creator->id,
-                'task_id' => $task->id,
-                'title' => 'Task Approval Requested',
-                'message' => $request->user()->name . ' requested completion approval for "' . $task->title . '".',
-                'type' => 'task_status'
-            ]);
+        $oldStatus = $task->status;
+        DB::transaction(function() use ($task, $data, $request, $oldStatus) {
+            $task->update($data);
 
-            $freshTask = $task->fresh();
-
-            // Send Push Notification to Creator
-            app(FcmPushService::class)->sendToUser(
-                $task->creator->id,
-                'Task Approval Requested',
-                $request->user()->name . ' requested completion approval for "' . $freshTask->title . '".',
-                [
-                    'task_id' => (string) $freshTask->id, 
-                    'type' => 'task_status',
-                    'status' => (string) $freshTask->status,                           
-                    'due_date' => $freshTask->due_date ? $freshTask->due_date->format('Y-m-d') : '' 
-                ]
-            );
-        }
+            if ($task->status !== $oldStatus) {
+                $recipients = $this->notificationRecipients(
+                    [$task->created_by],
+                    $request->user()->id
+                );
+                if ($recipients) {
+                    $title = $task->status === 'Approval for Completed'
+                        ? 'Task Completion Requested'
+                        : 'Task Status Updated';
+                    $this->notifyTaskUsers(
+                        $recipients,
+                        $task->id,
+                        $title,
+                        $request->user()->name . ' changed "' . $task->title . '" to ' . $task->status . '.',
+                        'task_status',
+                        ['status' => (string) $task->status]
+                    );
+                }
+            }
+        });
 
         return response()->json([
-            'message' => 'Task status updated to approval requested.',
+            'message' => $task->status === 'Approval for Completed'
+                ? 'Task completion approval requested.'
+                : 'Task status updated.',
             'task' => $this->payload($task->fresh(['department', 'assignee']))
         ]);
     }
@@ -343,8 +391,61 @@ class TaskController extends Controller
             return response()->json(['message' => 'Unauthorized to delete this task.'], 403);
         }
 
-        $task->delete(); 
+        DB::transaction(function() use ($task, $currentUser) {
+            $recipients = $this->notificationRecipients(
+                [$task->created_by, $task->assigned_to],
+                $currentUser->id
+            );
+            if ($recipients) {
+                $this->notifyTaskUsers(
+                    $recipients,
+                    null,
+                    'Task Deleted',
+                    'Task "' . $task->title . '" was deleted.',
+                    'task_deleted'
+                );
+            }
+
+            $task->delete();
+        });
         return response()->json(['message' => 'Task deleted.']); 
+    }
+
+    private function notificationRecipients(array $userIds, int $actorId): array
+    {
+        return array_values(array_unique(array_filter(
+            array_map('intval', $userIds),
+            fn (int $userId) => $userId > 0 && $userId !== $actorId
+        )));
+    }
+
+    private function notifyTaskUsers(
+        array $userIds,
+        ?int $taskId,
+        string $title,
+        string $message,
+        string $type,
+        array $data = []
+    ): void {
+        foreach ($userIds as $userId) {
+            AppNotification::create([
+                'user_id' => $userId,
+                'task_id' => $taskId,
+                'title' => $title,
+                'message' => $message,
+                'type' => $type,
+            ]);
+
+            $pushData = $data;
+            if ($taskId !== null) {
+                $pushData['task_id'] = (string) $taskId;
+            }
+            $pushData['type'] = $type;
+
+            DB::afterCommit(static function () use ($userId, $title, $message, $pushData): void {
+                app(FcmPushService::class)->sendToUser($userId, $title, $message, $pushData);
+            });
+        }
     }
 
     private function saveAttachment(Task $task, $file, $userId): void 
