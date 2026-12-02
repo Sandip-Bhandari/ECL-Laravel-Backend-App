@@ -138,8 +138,18 @@ Task creation clients should load departments and employees from the API and sub
 - Rotate and clear server logs that may contain previously exposed passwords.
 - Put `.env` outside source control.
 - Configure the web server document root to the project's `public` directory. When the repository directory itself is web-accessible, the root `.htaccess` denies access except under `public`.
-- For Nginx, point `root` to the project's `public` directory and deny dotfiles and `/storage/tasks/`; `.htaccess` rules do not apply to Nginx.
-- Back up existing files, then run `php artisan task-attachments:secure` to move existing public task attachments to private storage and remove their public copies. New attachments are private and require an authenticated task-participant download.
+- For Nginx, point `root` to the project's `public` directory and deny dotfiles. Add these rules inside the site's `server` block; `.htaccess` rules do not apply to Nginx:
+
+  ```nginx
+  location = /storage/tasks {
+      deny all;
+  }
+  location ^~ /storage/tasks/ {
+      deny all;
+  }
+  ```
+
+- Before exposing an existing deployment to the internet, back up its files and run `php artisan task-attachments:secure` to move registered legacy attachments to private storage and remove their public copies. Confirm the command exits successfully. Keep the web-server denial for `/storage/tasks/` in place as defense in depth. New attachments are private and require an authenticated task-participant download.
 - Use a real domain/API hostname instead of a LAN IP.
 - Configure Firebase Admin SDK credentials for Laravel push delivery.
 - Configure queue worker and scheduler for deadline alerts.
