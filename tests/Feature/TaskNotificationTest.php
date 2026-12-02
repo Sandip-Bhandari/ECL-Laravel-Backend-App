@@ -162,6 +162,39 @@ class TaskNotificationTest extends TestCase
         );
     }
 
+    public function test_only_task_creator_can_approve_completion(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', $manager->id);
+        $unrelatedAdmin = $this->createUser('admin@example.test', 'admin');
+        $task = $this->createTask($manager, $employee, 'Approval ownership task', 'In Progress');
+        $this->fakePush();
+
+        $this->actingAs($employee, 'sanctum')
+            ->putJson("/api/employee/tasks/{$task->id}", [
+                'status' => 'Approval for Completed',
+            ])
+            ->assertOk();
+
+        $this->actingAs($unrelatedAdmin, 'sanctum')
+            ->putJson("/api/admin/tasks/{$task->id}", ['status' => 'Completed'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Approval for Completed',
+        ]);
+
+        $this->actingAs($manager, 'sanctum')
+            ->putJson("/api/admin/tasks/{$task->id}", ['status' => 'Completed'])
+            ->assertOk();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Completed',
+        ]);
+    }
+
     public function test_task_deletion_notifies_participants_without_a_dead_task_link(): void
     {
         $manager = $this->createUser('manager@example.test', 'manager');

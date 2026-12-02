@@ -73,6 +73,54 @@ class SecurityRegressionTest extends TestCase
         $this->assertIsString($response->json('admin_token'));
     }
 
+    public function test_admin_cannot_login_through_employee_role(): void
+    {
+        $admin = $this->createUser('admin@example.test', 'admin');
+
+        $this->postJson('/api/login', [
+            'email' => $admin->email,
+            'password' => 'valid-password',
+            'role' => 'employee',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('role');
+    }
+
+    public function test_dual_role_user_receives_both_profile_tokens_only_when_flagged(): void
+    {
+        $user = $this->createUser('dual-user@example.test', 'admin,employee');
+        $user->update(['is_dual_role' => true]);
+
+        $response = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'valid-password',
+            'role' => 'employee',
+        ])
+            ->assertOk()
+            ->assertJsonPath('is_dual_role', true)
+            ->assertJsonPath('can_switch_profile', true);
+
+        $this->assertIsString($response->json('admin_token'));
+        $this->assertIsString($response->json('employee_token'));
+    }
+
+    public function test_multi_role_user_without_dual_role_flag_gets_only_requested_profile_token(): void
+    {
+        $user = $this->createUser('single-profile@example.test', 'admin,employee');
+
+        $response = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'valid-password',
+            'role' => 'employee',
+        ])
+            ->assertOk()
+            ->assertJsonPath('is_dual_role', false)
+            ->assertJsonPath('can_switch_profile', false)
+            ->assertJsonPath('admin_token', null);
+
+        $this->assertIsString($response->json('employee_token'));
+    }
+
     public function test_employee_cannot_create_an_administrator(): void
     {
         $employee = $this->createUser('employee@example.test', 'employee');
@@ -350,6 +398,59 @@ class SecurityRegressionTest extends TestCase
             ->assertForbidden();
         $this->getJson("/api/tasks/{$outsideTask->id}/messages")
             ->assertForbidden();
+    }
+
+    public function test_employee_only_sees_tasks_assigned_to_their_user_id(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', 'active', $manager->id);
+        $otherEmployee = $this->createUser('other@example.test', 'employee', 'active', $manager->id);
+        $assignedTask = $this->createTask($manager, $employee, 'Assigned task');
+        $createdButUnassignedTask = $this->createTask($employee, $otherEmployee, 'Not assigned to creator');
+
+        $this->actingAs($employee, 'sanctum')
+            ->getJson('/api/employee/tasks')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Assigned task'])
+            ->assertJsonMissing(['title' => 'Not assigned to creator']);
+
+        $this->getJson('/api/tasks')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Assigned task'])
+            ->assertJsonMissing(['title' => 'Not assigned to creator']);
+
+        $this->getJson("/api/tasks/{$createdButUnassignedTask->id}")
+            ->assertForbidden();
+        $this->getJson("/api/tasks/{$createdButUnassignedTask->id}/messages")
+            ->assertForbidden();
+        $this->getJson("/api/tasks/{$assignedTask->id}")
+            ->assertOk();
+    }
+
+    public function test_only_the_assignee_can_change_task_status(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $assignee = $this->createUser('assignee@example.test', 'employee', 'active', $manager->id);
+        $otherEmployee = $this->createUser('other@example.test', 'employee', 'active', $manager->id);
+        $task = $this->createTask($manager, $assignee, 'Assigned task');
+
+        $this->actingAs($otherEmployee, 'sanctum')
+            ->putJson("/api/employee/tasks/{$task->id}", ['status' => 'In Progress'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Pending',
+        ]);
+
+        $this->actingAs($manager, 'sanctum')
+            ->putJson("/api/admin/tasks/{$task->id}", ['status' => 'In Progress'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Pending',
+        ]);
     }
 
     public function test_manager_dashboard_is_scoped_to_own_and_subordinate_tasks(): void

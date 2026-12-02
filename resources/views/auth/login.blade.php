@@ -487,9 +487,15 @@
                     return;
                 }
 
+                if (currentRole === 'employee' && !data.employee_token) {
+                    alertBox.textContent = 'Access Denied: You do not have Employee privileges.';
+                    alertBox.classList.remove('d-none');
+                    return;
+                }
+
                 const tokenToSave = currentRole === 'admin'
-                    ? (data.admin_token || data.token || data.access_token)
-                    : (data.employee_token || data.token || data.access_token);
+                    ? data.admin_token
+                    : data.employee_token;
                 if (!tokenToSave) {
                     alertBox.textContent = 'Login response did not include an access token.';
                     alertBox.classList.remove('d-none');
@@ -498,8 +504,16 @@
 
                 localStorage.removeItem('auth_token');
                 localStorage.removeItem('user_info');
+                localStorage.removeItem('auth_admin_token');
+                localStorage.removeItem('auth_employee_token');
+                localStorage.removeItem('active_profile');
                 localStorage.setItem('auth_token', tokenToSave);
                 if (data.user) localStorage.setItem('user_info', JSON.stringify(data.user));
+                if (data.can_switch_profile) {
+                    localStorage.setItem('auth_admin_token', data.admin_token);
+                    localStorage.setItem('auth_employee_token', data.employee_token);
+                }
+                localStorage.setItem('active_profile', currentRole);
 
                 if (currentRole === 'admin') {
                     window.location.replace('/admin/dashboard');

@@ -20,6 +20,7 @@ class AuthController extends Controller
             'email'     => 'required|email',
             'password'  => 'required|string',
             'fcm_token' => 'nullable|string|max:2048',
+            'role'      => 'nullable|in:admin,employee',
         ]);
 
         $user = User::where('email', $data['email'])->first();
@@ -45,23 +46,35 @@ class AuthController extends Controller
         // Roles ko array mein convert karein (e.g., "admin,employee" -> ['admin', 'employee'])
         $isAdmin = count(array_intersect($roles, ['admin', 'super_admin'])) > 0;
         $isEmployee = in_array('employee', $roles);
-        $isDualRole = count($roles) > 1 || ($user->is_dual_role ?? false);
+        $isAdminAccess = $isAdmin || in_array('manager', $roles, true);
+        $isDualRole = (bool) $user->is_dual_role;
+        $canSwitchProfile = $isDualRole && $isAdminAccess && $isEmployee;
+
+        if (($data['role'] ?? null) === 'admin' && !$isAdminAccess) {
+            throw ValidationException::withMessages(['role' => 'You do not have Admin privileges.']);
+        }
+
+        if (($data['role'] ?? null) === 'employee' && !$isEmployee) {
+            throw ValidationException::withMessages(['role' => 'You do not have Employee privileges.']);
+        }
 
         // Tokens generate karein
         $adminToken = null;
         $employeeToken = null;
         $tokenExpiresAt = now()->addHours(48);
+        $requestedRole = $data['role'] ?? null;
 
-        if ($isAdmin) {
+        if ($isAdminAccess && ($canSwitchProfile || $requestedRole === 'admin' || ($requestedRole === null && $isAdminAccess))) {
             $adminToken = $user->createToken('android-admin', ['*'], $tokenExpiresAt)->plainTextToken;
         }
 
-        if ($isEmployee || !$isAdmin) {
+        if ($isEmployee && ($canSwitchProfile || $requestedRole === 'employee' || ($requestedRole === null && !$isAdminAccess))) {
             $employeeToken = $user->createToken('android-employee', ['*'], $tokenExpiresAt)->plainTextToken;
         }
 
-        // Primary default token (agar dual role hai toh admin token pehle preference rakhega, warna employee)
-        $primaryToken = $adminToken ?? $employeeToken;
+        $primaryToken = $requestedRole === 'employee'
+            ? $employeeToken
+            : ($requestedRole === 'admin' ? $adminToken : ($adminToken ?? $employeeToken));
         
         // JSON Response return karein
         return response()->json([
@@ -70,8 +83,9 @@ class AuthController extends Controller
             'admin_token'      => $adminToken,            // Dual-role admin token
             'employee_token'   => $employeeToken,         // Dual-role employee token
             'role'             => $user->role,          
-            'has_admin_access' => $isAdmin || in_array('manager', $roles, true),
-            'is_dual_role'     => $isDualRole,          
+            'has_admin_access' => $isAdminAccess,
+            'is_dual_role'     => $isDualRole,
+            'can_switch_profile' => $canSwitchProfile,
             'user'             => $this->userPayload($user)
         ], 200);
     }
@@ -112,9 +126,6 @@ class AuthController extends Controller
 
     private function userPayload(User $u): array 
     { 
-        $roles = array_map('trim', explode(',', $u->role));
-        $isDualRole = count($roles) > 1 || ($u->is_dual_role ?? ($u->role === 'admin,employee'));
-
         return [
             'id'           => $u->id,
             'name'         => $u->name,
@@ -124,7 +135,7 @@ class AuthController extends Controller
             'designation'  => $u->designation ?? null,
             'department'   => is_object($u->department) ? $u->department?->name : ($u->department ?? null),
             'branch'       => $u->branch ?? null,
-            'is_dual_role' => (bool) $isDualRole
+            'is_dual_role' => (bool) $u->is_dual_role
         ]; 
     }
 }

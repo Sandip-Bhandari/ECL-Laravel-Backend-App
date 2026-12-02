@@ -78,8 +78,10 @@ class ChatController extends Controller
         $user = $request->user();
         $roles = array_map('trim', explode(',', (string) $user->role));
         $hasAdminAccess = count(array_intersect($roles, ['admin', 'super_admin'])) > 0;
-        $isTaskParticipant = $task->created_by === $user->id || $task->assigned_to === $user->id;
-        $isSubordinateTask = in_array('manager', $roles, true) && (
+        $isManager = in_array('manager', $roles, true);
+        $isTaskParticipant = $task->assigned_to === $user->id
+            || ($isManager && $task->created_by === $user->id);
+        $isSubordinateTask = $isManager && (
             $user->children()->whereKey($task->created_by)->exists()
             || $user->children()->whereKey($task->assigned_to)->exists()
         );

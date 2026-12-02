@@ -57,10 +57,7 @@ class TaskController extends Controller
         $user = $request->user();
         
         $tasks = Task::with(['department', 'assignee', 'creator', 'comments.user', 'attachments'])
-            ->where(function($query) use ($user) {
-                $query->where('created_by', $user->id)
-                      ->orWhere('assigned_to', $user->id);
-            })
+            ->where('assigned_to', $user->id)
             ->latest()
             ->get();
 
@@ -227,12 +224,19 @@ class TaskController extends Controller
         }
 
         if (array_key_exists('status', $data)) {
+            $isAssignee = $task->assigned_to === $currentUser->id;
+            $isCreator = $task->created_by === $currentUser->id;
+            $assigneeCanUpdate = $isAssignee
+                && in_array($data['status'], ['Pending', 'In Progress', 'Approval for Completed'], true);
+            $creatorCanApprove = $isCreator
+                && $hasAdminRole
+                && $task->status === 'Approval for Completed'
+                && $data['status'] === 'Completed';
+
             abort_unless(
-                $hasAdminRole
-                    && $task->status === 'Approval for Completed'
-                    && $data['status'] === 'Completed',
+                $assigneeCanUpdate || $creatorCanApprove,
                 403,
-                'Admins can only approve tasks awaiting completion approval.'
+                'Only the task assignee can update progress, and only the task creator can approve completion.'
             );
         }
 
@@ -463,9 +467,10 @@ class TaskController extends Controller
 
     private function authorizeView(User $user, Task $task): void 
     { 
-        $isTaskParticipant = $task->created_by === $user->id || $task->assigned_to === $user->id;
         $roles = array_map('trim', explode(',', (string) $user->role));
         $isManager = in_array('manager', $roles, true);
+        $isTaskParticipant = $task->assigned_to === $user->id
+            || ($isManager && $task->created_by === $user->id);
         $isSubordinateTask = $isManager && (
             $user->children()->whereKey($task->created_by)->exists()
             || $user->children()->whereKey($task->assigned_to)->exists()
@@ -480,12 +485,13 @@ class TaskController extends Controller
 
     private function applyUserTaskScope(Builder $query, User $user): void
     {
-        $userIds = [$user->id];
         $roles = array_map('trim', explode(',', (string) $user->role));
-        if (in_array('manager', $roles, true)) {
-            $userIds = $user->children()->pluck('id')->push($user->id)->all();
+        if (!in_array('manager', $roles, true)) {
+            $query->where('assigned_to', $user->id);
+            return;
         }
 
+        $userIds = $user->children()->pluck('id')->push($user->id)->all();
         $query->where(function (Builder $query) use ($userIds) {
             $query->whereIn('created_by', $userIds)
                 ->orWhereIn('assigned_to', $userIds);

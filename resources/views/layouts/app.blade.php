@@ -638,6 +638,9 @@
         </div>
 
         <div class="d-flex align-items-center gap-3">
+            <button id="switchProfileButton" type="button" onclick="switchProfile()" class="btn btn-outline-warning btn-sm rounded-pill px-3 py-2 fw-semibold d-none">
+                <i class="bi bi-arrow-left-right me-1"></i><span id="switchProfileLabel">Switch profile</span>
+            </button>
             <button onclick="openNotificationsModal()" class="btn border-0 bg-white bg-opacity-10 text-white rounded-circle p-2.5 position-relative shadow-sm" style="width: 40px; height: 40px;" aria-label="Notifications">
                 <i class="bi bi-bell-fill text-warning"></i>
                 <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="notifBadge">0</span>
@@ -886,7 +889,44 @@
         function logoutUser() {
             localStorage.removeItem('auth_token');
             localStorage.removeItem('user_info');
+            localStorage.removeItem('auth_admin_token');
+            localStorage.removeItem('auth_employee_token');
+            localStorage.removeItem('active_profile');
             window.location.replace('/login');
+        }
+
+        function syncProfileSwitcher() {
+            const button = document.getElementById('switchProfileButton');
+            const label = document.getElementById('switchProfileLabel');
+            const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
+            const roles = String(userInfo.role || '').split(',').map(role => role.trim());
+            const isDualRole = userInfo.is_dual_role === true || userInfo.is_dual_role === 1;
+            const hasBothProfiles = roles.includes('employee') &&
+                roles.some(role => ['admin', 'super_admin', 'manager'].includes(role));
+            const isEmployeeView = window.location.pathname.startsWith('/employee/');
+            const targetToken = localStorage.getItem(isEmployeeView ? 'auth_admin_token' : 'auth_employee_token');
+
+            if (!button || !label || !isDualRole || !hasBothProfiles || !targetToken) return;
+
+            label.textContent = isEmployeeView ? 'Switch to Admin' : 'Switch to Employee';
+            button.classList.remove('d-none');
+        }
+
+        function switchProfile() {
+            const isEmployeeView = window.location.pathname.startsWith('/employee/');
+            const targetProfile = isEmployeeView ? 'admin' : 'employee';
+            const targetToken = localStorage.getItem(
+                isEmployeeView ? 'auth_admin_token' : 'auth_employee_token'
+            );
+
+            if (!targetToken) {
+                window.alert('The other profile is not available for this account.');
+                return;
+            }
+
+            localStorage.setItem('auth_token', targetToken);
+            localStorage.setItem('active_profile', targetProfile);
+            window.location.replace(isEmployeeView ? '/admin/dashboard' : '/employee/dashboard');
         }
 
         function goBack() {
@@ -1134,6 +1174,7 @@
             syncContextBackButton();
             const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
             if (userInfo.name) document.getElementById('sidebarUserName').textContent = userInfo.name;
+            syncProfileSwitcher();
             if (localStorage.getItem('auth_token')) {
                 try {
                     const response = await apiFetch('/api/notifications');
