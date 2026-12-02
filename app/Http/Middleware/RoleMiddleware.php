@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use Laravel\Sanctum\PersonalAccessToken;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -24,7 +25,11 @@ class RoleMiddleware
         // route ke allowed $roles ke sath match karta hai ya nahi
         $hasAccess = false;
         foreach ($roles as $role) {
-            if (in_array(trim($role), $userRoles, true)) {
+            $role = trim($role);
+            $token = $user->currentAccessToken();
+            $tokenAllowsRole = !$token instanceof PersonalAccessToken || $token->can($role);
+
+            if (in_array($role, $userRoles, true) && $tokenAllowsRole) {
                 $hasAccess = true;
                 break;
             }

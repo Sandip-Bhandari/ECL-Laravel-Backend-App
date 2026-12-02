@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Database\Eloquent\Builder;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class DashboardController extends Controller
 {
@@ -25,18 +26,24 @@ class DashboardController extends Controller
                 ->whereNotNull('due_date')->whereDate('due_date', '<', today())->count(),
         ];
 
-        $byDept = Department::where('is_active', true)->get()->map(function ($department) use ($user) {
-            $tasks = Task::where('department_id', $department->id);
-            $this->applyVisibilityScope($tasks, $user);
+        $departmentTaskCounts = Task::query()
+            ->select('department_id')
+            ->selectRaw('COUNT(*) as task_count')
+            ->whereNotNull('department_id');
+        $this->applyVisibilityScope($departmentTaskCounts, $user);
+        $departmentTaskCounts = $departmentTaskCounts
+            ->groupBy('department_id')
+            ->pluck('task_count', 'department_id');
 
+        $byDept = Department::where('is_active', true)->get()->map(function ($department) use ($departmentTaskCounts) {
             return [
                 'department_id' => $department->id,
                 'department' => $department->name,
-                'count' => $tasks->count(),
+                'count' => (int) ($departmentTaskCounts[$department->id] ?? 0),
             ];
         });
 
-        $discussions = TaskComment::with(['user:id,name,department_id', 'task:id,title,department_id'])
+        $discussions = TaskComment::with(['user:id,name,department_id', 'user.department:id,name', 'task:id,title,department_id'])
             ->whereHas('task', fn (Builder $query) => $this->applyVisibilityScope($query, $user))
             ->latest()
             ->limit(10)
@@ -51,7 +58,14 @@ class DashboardController extends Controller
             ]);
 
         $workforce = User::where('status', 'active');
-        if (!$this->hasAdminRole($user)) {
+        if ($this->hasSuperAdminRole($user)) {
+            // Super admins can see the complete organization.
+        } elseif ($this->hasAdminRole($user)) {
+            $workforce->where(function (Builder $query) use ($user) {
+                $query->where('parent_id', $user->id)
+                    ->orWhereHas('teamAdmins', fn (Builder $admins) => $admins->whereKey($user->id));
+            });
+        } else {
             $workforce->whereIn('id', $this->visibleUserIds($user));
         }
 
@@ -65,7 +79,12 @@ class DashboardController extends Controller
 
     private function applyVisibilityScope(Builder $query, User $user): void
     {
+        if ($this->hasSuperAdminRole($user)) {
+            return;
+        }
+
         if ($this->hasAdminRole($user)) {
+            $query->where('created_by', $user->id);
             return;
         }
 
@@ -78,8 +97,7 @@ class DashboardController extends Controller
 
     private function visibleUserIds(User $user): array
     {
-        $roles = array_map('trim', explode(',', (string) $user->role));
-        if (in_array('manager', $roles, true)) {
+        if ($this->hasUserRole($user, 'manager')) {
             return $user->children()->pluck('id')->push($user->id)->all();
         }
 
@@ -89,6 +107,29 @@ class DashboardController extends Controller
     private function hasAdminRole(User $user): bool
     {
         $roles = array_map('trim', explode(',', (string) $user->role));
-        return count(array_intersect($roles, ['admin', 'super_admin'])) > 0;
+        foreach (['admin', 'super_admin'] as $role) {
+            if (in_array($role, $roles, true) && $this->tokenAllowsRole($user, $role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function hasSuperAdminRole(User $user): bool
+    {
+        return $this->hasUserRole($user, 'super_admin');
+    }
+
+    private function hasUserRole(User $user, string $role): bool
+    {
+        return in_array($role, array_map('trim', explode(',', (string) $user->role)), true)
+            && $this->tokenAllowsRole($user, $role);
+    }
+
+    private function tokenAllowsRole(User $user, string $role): bool
+    {
+        $token = $user->currentAccessToken();
+        return !($token instanceof PersonalAccessToken) || $token->can($role);
     }
 }

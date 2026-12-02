@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ECL TMS - Dashboard</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css" rel="stylesheet" integrity="sha384-l4UPAMHGzl7zwogLW4nOwaU2XTk6oiM1jhCRQstZEndoIiA2I5bg6fST3wzBSRBD" crossorigin="anonymous">
     <style>
     :root {
         --ecl-dark: #12181f;
@@ -638,6 +638,9 @@
         </div>
 
         <div class="d-flex align-items-center gap-3">
+            <button type="button" onclick="openMyProfileModal()" class="btn btn-outline-light btn-sm border-0 bg-white bg-opacity-10 text-white px-3 py-2 rounded-pill fw-semibold shadow-sm">
+                <i class="bi bi-person-circle me-1"></i> Profile
+            </button>
             <button id="switchProfileButton" type="button" onclick="switchProfile()" class="btn btn-outline-warning btn-sm rounded-pill px-3 py-2 fw-semibold d-none">
                 <i class="bi bi-arrow-left-right me-1"></i><span id="switchProfileLabel">Switch profile</span>
             </button>
@@ -770,6 +773,23 @@
         </div>
     </div>
 
+    <div class="modal fade" id="webProfileModal" tabindex="-1" aria-labelledby="webProfileTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 rounded-4 shadow">
+                <div class="modal-header border-0 pb-0">
+                    <div>
+                        <h5 class="modal-title fw-bold text-dark" id="webProfileTitle">User Profile</h5>
+                        <small class="text-muted">Account details</small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="webProfileBody">
+                    <p class="text-muted text-center my-3">Loading profile...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="webTaskModal" tabindex="-1" aria-labelledby="webTaskTitle" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
@@ -843,13 +863,14 @@
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
     @include('partials.api-config')
-    <script>
+    <script nonce="{{ $cspNonce }}">
         let currentWebTaskId = null;
         let webTaskRefreshTimer = null;
         let webTaskModal;
         let webNotificationsModal;
+        let webProfileModal;
         let webNotificationsCache = [];
 
         function toggleSidebar() {
@@ -886,12 +907,16 @@
             syncContextBackButton();
         }
 
-        function logoutUser() {
-            localStorage.removeItem('auth_token');
+        function clearWebAuthSession() {
+            ['auth_token', 'auth_admin_token', 'auth_employee_token', 'active_profile'].forEach(key => {
+                sessionStorage.removeItem(key);
+                localStorage.removeItem(key);
+            });
             localStorage.removeItem('user_info');
-            localStorage.removeItem('auth_admin_token');
-            localStorage.removeItem('auth_employee_token');
-            localStorage.removeItem('active_profile');
+        }
+
+        function logoutUser() {
+            clearWebAuthSession();
             window.location.replace('/login');
         }
 
@@ -904,18 +929,31 @@
             const hasBothProfiles = roles.includes('employee') &&
                 roles.some(role => ['admin', 'super_admin', 'manager'].includes(role));
             const isEmployeeView = window.location.pathname.startsWith('/employee/');
-            const targetToken = localStorage.getItem(isEmployeeView ? 'auth_admin_token' : 'auth_employee_token');
+            const targetToken = sessionStorage.getItem(isEmployeeView ? 'auth_admin_token' : 'auth_employee_token');
 
-            if (!button || !label || !isDualRole || !hasBothProfiles || !targetToken) return;
+            if (!button || !label) return;
 
-            label.textContent = isEmployeeView ? 'Switch to Admin' : 'Switch to Employee';
+            label.textContent = isDualRole && hasBothProfiles && targetToken
+                ? (isEmployeeView ? 'Switch to Admin' : 'Switch to Employee')
+                : 'Switch profile';
             button.classList.remove('d-none');
         }
 
         function switchProfile() {
+            const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
+            const roles = String(userInfo.role || '').split(',').map(role => role.trim());
+            const isDualRole = userInfo.is_dual_role === true || userInfo.is_dual_role === 1;
+            const hasBothProfiles = roles.includes('employee') &&
+                roles.some(role => ['admin', 'super_admin', 'manager'].includes(role));
+
+            if (!isDualRole || !hasBothProfiles) {
+                window.alert('Only dual user can access this feature.');
+                return;
+            }
+
             const isEmployeeView = window.location.pathname.startsWith('/employee/');
             const targetProfile = isEmployeeView ? 'admin' : 'employee';
-            const targetToken = localStorage.getItem(
+            const targetToken = sessionStorage.getItem(
                 isEmployeeView ? 'auth_admin_token' : 'auth_employee_token'
             );
 
@@ -924,8 +962,8 @@
                 return;
             }
 
-            localStorage.setItem('auth_token', targetToken);
-            localStorage.setItem('active_profile', targetProfile);
+            sessionStorage.setItem('auth_token', targetToken);
+            sessionStorage.setItem('active_profile', targetProfile);
             window.location.replace(isEmployeeView ? '/admin/dashboard' : '/employee/dashboard');
         }
 
@@ -959,6 +997,107 @@
             })[character]);
         }
 
+        function dispatchDataAction(element) {
+            const action = element.dataset.action;
+            const id = Number(element.dataset.id || 0);
+
+            if (action === 'open-notification-task') {
+                openNotificationTask(id, Number(element.dataset.taskId || 0));
+            } else if (action === 'mark-common-notification-read') {
+                markSingleCommonNotifRead(id);
+            } else if (action === 'open-common-notification') {
+                handleNotificationClick(id);
+            } else if (action === 'open-task-details') {
+                window.openTaskDetails?.(id);
+            } else if (action === 'open-employee-profile') {
+                openEmployeeProfile(id);
+            } else if (action === 'toggle-employee-status') {
+                toggleEmployeeStatus(id, element.dataset.status);
+            }
+        }
+
+        document.addEventListener('click', event => {
+            const element = event.target.closest('[data-action]');
+            if (element) dispatchDataAction(element);
+        });
+
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            const element = event.target.closest('[data-action][data-keyboard-activate]');
+            if (!element) return;
+            event.preventDefault();
+            dispatchDataAction(element);
+        });
+
+        async function openMyProfileModal() {
+            await openProfileModal('/api/profile');
+        }
+
+        async function openEmployeeProfile(employeeId) {
+            await openProfileModal(`/api/employees/${Number(employeeId)}`);
+        }
+
+        async function openProfileModal(endpoint) {
+            if (!sessionStorage.getItem('auth_token')) {
+                window.location.replace('/login');
+                return;
+            }
+
+            if (!webProfileModal) {
+                webProfileModal = new bootstrap.Modal(document.getElementById('webProfileModal'));
+            }
+
+            const body = document.getElementById('webProfileBody');
+            body.innerHTML = '<p class="text-muted text-center my-3">Loading profile...</p>';
+            webProfileModal.show();
+
+            try {
+                const response = await apiFetch(endpoint);
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.message || 'Unable to load profile.');
+                if (!result.user || typeof result.user !== 'object') {
+                    throw new Error('Profile data is unavailable.');
+                }
+
+                const profile = result.user;
+                const fields = [
+                    ['Name', profile.name],
+                    ['Email', profile.email],
+                    ['Role', profile.role],
+                    ['Phone', profile.phone],
+                    ['Designation', profile.designation],
+                    ['Department', profile.department],
+                    ['Branch', profile.branch],
+                    ['Status', profile.status]
+                ];
+
+                body.innerHTML = `
+                    <div class="d-flex align-items-center gap-3 mb-3 p-3 bg-light rounded-3">
+                        <div class="rounded-circle bg-warning text-dark fw-bold d-flex align-items-center justify-content-center flex-shrink-0" style="width: 46px; height: 46px; font-size: 18px;">
+                            ${escapeHtml((profile.name || '?').charAt(0).toUpperCase())}
+                        </div>
+                        <div class="min-w-0">
+                            <div class="fw-bold text-dark text-truncate">${escapeHtml(profile.name || 'User')}</div>
+                            <div class="small text-muted text-truncate">${escapeHtml(profile.email || '')}</div>
+                        </div>
+                    </div>
+                    <div class="row g-2">
+                        ${fields.map(([label, value]) => `
+                            <div class="col-sm-6">
+                                <div class="border rounded-3 p-2 h-100">
+                                    <div class="small text-muted">${label}</div>
+                                    <div class="fw-semibold text-dark text-break">${escapeHtml(value || 'Not provided')}</div>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <p class="small text-muted mt-3 mb-0"><i class="bi bi-shield-lock me-1"></i>Passwords are protected and are never displayed.</p>
+                `;
+            } catch (error) {
+                body.innerHTML = `<p class="alert alert-danger mb-0">${escapeHtml(error.message)}</p>`;
+            }
+        }
+
         function formatReadableTimestamp(val) {
             if (!val) return '';
             const dt = new Date(val);
@@ -973,7 +1112,7 @@
 
         function getWebAuthHeaders(extraHeaders = {}) {
             return {
-                'Authorization': `Bearer ${localStorage.getItem('auth_token') || ''}`,
+                'Authorization': `Bearer ${sessionStorage.getItem('auth_token') || ''}`,
                 'Accept': 'application/json',
                 ...extraHeaders
             };
@@ -986,8 +1125,7 @@
             }
             const response = await fetch(window.eclApiUrl(url), { ...options, headers });
             if (response.status === 401) {
-                localStorage.removeItem('auth_token');
-                localStorage.removeItem('user_info');
+                clearWebAuthSession();
                 window.location.replace('/login');
             }
             return response;
@@ -1109,7 +1247,7 @@
                     : '<span class="badge rounded-pill bg-light text-muted border px-2 py-0.5" style="font-size: 10px;">Read</span>';
 
                 return `<button type="button" class="web-notif-card ${isUnread ? 'is-unread' : 'is-read'}"
-                    onclick="openNotificationTask(${Number(notification.id)}, ${Number(notification.task_id || 0)})">
+                    data-action="open-notification-task" data-id="${Number(notification.id)}" data-task-id="${Number(notification.task_id || 0)}">
                     <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                         <div class="d-flex align-items-center gap-1.5 min-w-0">
                             ${isUnread ? '<span class="web-unread-dot"></span>' : ''}
@@ -1175,7 +1313,7 @@
             const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
             if (userInfo.name) document.getElementById('sidebarUserName').textContent = userInfo.name;
             syncProfileSwitcher();
-            if (localStorage.getItem('auth_token')) {
+            if (sessionStorage.getItem('auth_token')) {
                 try {
                     const response = await apiFetch('/api/notifications');
                     if (response.ok) {

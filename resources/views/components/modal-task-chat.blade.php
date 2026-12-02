@@ -183,7 +183,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce }}">
     function formatWaCommentTime(isoString) {
         if (!isoString) return '';
         const dt = new Date(isoString);

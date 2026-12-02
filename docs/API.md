@@ -9,10 +9,11 @@ All authenticated endpoints use `Authorization: Bearer TOKEN`.
 `POST /login`
 
 ```json
-{"email":"employee@ecl.gov.in","password":"YOUR_PASSWORD"}
+{"email":"employee@ecl.gov.in","password":"YOUR_PASSWORD","role":"employee"}
 ```
 
 Returns a Sanctum bearer token. A password is required for every role. New and updated passwords must be at least 12 characters; OTP login is not used.
+The token expires 48 hours after login and is not extended by API activity. Login with valid credentials on an inactive account returns HTTP 403 with an admin-contact message.
 
 ## Dashboard
 
@@ -28,9 +29,21 @@ Returns:
 - employee_discussions
 - active_workforce
 
+Department records are shared organization-wide. `GET /departments` returns the same active department list regardless of the signed-in user.
+
+## Employees
+
+`GET /employees` returns the current administrator's direct and shared team members.
+
+`GET /employees/available` (administrator only) lists active employee accounts that are not already in that administrator's team.
+
+`POST /employees/{id}/attach` adds an existing employee account to the administrator's team. This creates a team link, not another user account, so multiple administrators can assign tasks to the same employee login.
+
+`POST /employees` continues to create a new account and requires a unique email address.
+
 ## Task filters
 
-`GET /tasks?status=Pending`
+`GET /tasks?status=Pending&page=1&per_page=25`
 
 `GET /tasks?department_id=1`
 
@@ -39,6 +52,7 @@ Returns:
 `GET /tasks?search=database`
 
 Employees automatically receive only their assigned tasks. Dashboard access is restricted to administrators and managers.
+Task and employee-task lists use Laravel pagination (25 records by default, maximum 100). Chat message lists return up to 50 records per page with pagination metadata.
 
 ## Create task
 
@@ -49,11 +63,13 @@ Fields:
 - description
 - department_id
 - assigned_to
-- status: Pending | In Progress | Approval for Completed | Completed
-- due_date: YYYY-MM-DD
+- status: Pending (the only allowed initial state)
+- due_date: YYYY-MM-DD, today or later
 - attachment: optional file, max 10 MB
 
 Attachments are stored privately. Download with `GET /tasks/{task}/attachments/{attachment}` and the same bearer token; the requester must be able to view the task.
+
+When changing an employee's email or password with `PUT /employees/{id}`, include the acting administrator's `current_password`. Changing a password revokes the target account's existing Sanctum tokens.
 
 ## Comments
 

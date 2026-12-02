@@ -1,15 +1,15 @@
 # Android Retrofit integration notes
 
-Your existing Android app currently has a `RetrofitClient` pointing to:
+Configure Retrofit with the deployed HTTPS API base URL:
 
-`http://172.18.221.130:8000/api/`
+`https://YOUR_API_HOST/api/`
 
-Use the LAN IP of the computer running Laravel. For the Android Emulator use `10.0.2.2` instead of the host's LAN IP.
+For local emulator development use `http://10.0.2.2:8000/api/`. For a physical device, use a trusted development LAN only; never use the Laravel development server for public production traffic.
 
 ## Required Android changes
 
 1. Add a login request/response model.
-2. Add `POST auth/employee-login` and `POST auth/admin-login` to `ApiService`.
+2. Add `POST login` to `ApiService`. Send `email`, `password`, and the selected `role` (`admin` or `employee`) to the shared `/api/login` endpoint.
 3. Add an OkHttp interceptor that sends `Authorization: Bearer <token>` on authenticated requests.
 4. Store the token in DataStore.
 5. Replace local-only login navigation with API success handling.
@@ -22,17 +22,16 @@ Use the LAN IP of the computer running Laravel. For the Android Emulator use `10
 ## Example endpoints for Retrofit
 
 ```kotlin
-@POST("auth/employee-login")
-suspend fun employeeLogin(@Body request: EmployeeLoginRequest): Response<LoginResponse>
-
-@POST("auth/admin-login")
-suspend fun adminLogin(@Body request: AdminLoginRequest): Response<LoginResponse>
+@POST("login")
+suspend fun login(@Body request: LoginRequest): Response<LoginResponse>
 
 @GET("tasks")
-suspend fun getTasks(): Response<List<Task>>
+suspend fun getTasks(@Query("page") page: Int = 1): Response<PaginatedResponse<Task>>
 
 @GET("dashboard")
 suspend fun getDashboard(): Response<DashboardResponse>
 ```
+
+For login, include `role` in the request body. The response includes a token for the selected profile; dual-role accounts may also receive separate `admin_token` and `employee_token` values. Authenticated requests must use the selected token. Task and chat list responses are paginated; follow the returned `current_page` and `last_page` metadata.
 
 Do not hard-code credentials in the Android application.

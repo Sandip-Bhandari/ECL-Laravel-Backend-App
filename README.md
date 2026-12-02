@@ -40,15 +40,14 @@ Run:
 ```bash
 php artisan migrate --seed
 php artisan storage:link
-php artisan serve --host=0.0.0.0 --port=8000
+php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-The API will be available at:
+The local API will be available at:
 
-`http://YOUR-PC-IP:8000/api`
+`http://127.0.0.1:8000/api`
 
-For Android Emulator, use `http://10.0.2.2:8000/api/`.
-For a physical phone, use the PC's LAN IP, e.g. `http://192.168.1.10:8000/api/`, and allow port 8000 through Windows Firewall.
+For Android Emulator, use `http://10.0.2.2:8000/api/`. For physical-device development only, bind to the specific trusted LAN interface and use the PC's LAN IP; do not expose the development server to the public internet.
 
 ## 3. Seed accounts
 
@@ -152,5 +151,6 @@ Task creation clients should load departments and employees from the API and sub
 - Before exposing an existing deployment to the internet, back up its files and run `php artisan task-attachments:secure` to move registered legacy attachments to private storage and remove their public copies. Confirm the command exits successfully. Keep the web-server denial for `/storage/tasks/` in place as defense in depth. New attachments are private and require an authenticated task-participant download.
 - Use a real domain/API hostname instead of a LAN IP.
 - Configure Firebase Admin SDK credentials for Laravel push delivery.
-- Configure queue worker and scheduler for deadline alerts.
+- Configure and monitor a queue worker for push notifications (for example, `php artisan queue:work --tries=3`).
+- Configure the Laravel scheduler to run every minute (`php artisan schedule:run`) for deadline alerts; scheduled alerts use an overlap lock.
 - Restrict CORS origins to trusted web origins; allow localhost only when testing the local website against the deployed API.

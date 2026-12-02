@@ -9,13 +9,12 @@
     "php": "^8.3",
     "laravel/framework": "^13.0",
     "laravel/sanctum": "^4.0",
-    "laravel/tinker": "^3.0",
     "symfony/http-foundation": "^7.0",
-    "symfony/var-dumper": "^7.0",
-    "kreait/laravel-firebase": "*"
+    "kreait/laravel-firebase": "^7.0"
   },
   "require-dev": {
     "fakerphp/faker": "^1.23",
+    "laravel/tinker": "^3.0",
     "laravel/pail": "^1.1",
     "phpunit/phpunit": "^12.0",
     "symfony/error-handler": "^7.0",
@@ -61,7 +60,7 @@
   "config": {
     "policy": {
       "advisories": {
-        "block": false
+        "block": true
       }
     }
   }

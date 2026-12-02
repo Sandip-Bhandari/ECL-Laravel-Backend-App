@@ -16,22 +16,24 @@ class FcmPushService
             return;
         }
 
-        try {
-            $messaging = app('firebase.messaging');
-            $stringData = array_map('strval', $data);
-
-            foreach ($tokens as $token) {
-                $message = CloudMessage::withTarget('token', $token)
+        $stringData = array_map('strval', $data);
+        foreach ($tokens as $token) {
+            try {
+                $messaging = app('firebase.messaging');
+                $message = CloudMessage::new()
+                    ->withToken($token)
                     ->withNotification(['title' => $title, 'body' => $body])
                     ->withData($stringData);
 
                 $messaging->send($message);
+            } catch (Throwable $exception) {
+                Log::error('FCM push delivery failed.', [
+                    'user_id' => $userId,
+                    'device_token_hash' => hash('sha256', $token),
+                    'error_type' => $exception::class,
+                    'error_code' => $exception->getCode(),
+                ]);
             }
-        } catch (Throwable $exception) {
-            Log::error('FCM push delivery failed.', [
-                'user_id' => $userId,
-                'error' => $exception->getMessage(),
-            ]);
         }
     }
 }

@@ -762,7 +762,7 @@
 @endsection
 
 @push('scripts')
-<script>
+<script nonce="{{ $cspNonce }}">
     window.eclViewRole = 'admin';
     let allTasks = [];
     let allEmployees = [];
@@ -770,7 +770,7 @@
     let webBroadcastModal;
 
     document.addEventListener('DOMContentLoaded', async () => {
-        const token = localStorage.getItem('auth_token');
+        const token = sessionStorage.getItem('auth_token');
         if (!token) {
             window.location.replace('/login');
             return;
@@ -784,7 +784,7 @@
     });
 
     function getAuthHeaders() {
-        const token = localStorage.getItem('auth_token');
+        const token = sessionStorage.getItem('auth_token');
         return {
             'Authorization': 'Bearer ' + (token || ''),
             'Accept': 'application/json',
@@ -963,7 +963,7 @@
                 : '';
 
             return `
-                <button type="button" class="tms-dir-card ${stateClass} text-start w-100" onclick="openTaskDetails(${Number(t.id)})">
+                <button type="button" class="tms-dir-card ${stateClass} text-start w-100" data-action="open-task-details" data-id="${Number(t.id)}">
                     <div class="d-flex justify-content-between align-items-start gap-2">
                         <div class="min-w-0">
                             <div class="tms-dir-title text-truncate">${escapeHtml(t.title)}</div>
@@ -1088,12 +1088,14 @@
                     </div>
                     <div class="d-flex align-items-center gap-2 flex-shrink-0">
                         <span class="badge ${isInactive ? 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle' : 'bg-success-subtle text-success-emphasis border border-success-subtle'} rounded-pill px-3 py-1.5" style="font-size: 11px; font-weight: 600;">${escapeHtml(statusLabel)}</span>
+                        <button class="btn btn-sm btn-outline-primary team-icon-btn" type="button" title="View profile" aria-label="View profile for ${escapeHtml(emp.name)}"
+                            data-action="open-employee-profile" data-id="${Number(emp.id)}">
+                            <i class="bi bi-person-vcard"></i>
+                        </button>
                         <button class="btn btn-sm btn-outline-secondary team-icon-btn" type="button" title="${isInactive ? 'Activate' : 'Deactivate'} account"
-                            onclick="toggleEmployeeStatus(${Number(emp.id)}, '${isInactive ? 'active' : 'inactive'}')">
+                            data-action="toggle-employee-status" data-id="${Number(emp.id)}" data-status="${isInactive ? 'active' : 'inactive'}">
                             <i class="bi ${isInactive ? 'bi-person-check' : 'bi-person-dash'}"></i>
                         </button>
-                        <button class="btn btn-sm btn-outline-danger team-icon-btn" type="button" title="Remove employee"
-                            onclick="removeEmployee(${Number(emp.id)})"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
             `;
@@ -1111,6 +1113,7 @@
     }
 
     function logoutUser() {
+        sessionStorage.clear();
         localStorage.clear();
         window.location.href = '/login';
     }
@@ -1182,7 +1185,7 @@
     async function loadEmployeeDepartments() {
         const select = document.getElementById('empDeptSelect');
         try {
-            const response = await apiFetch('/api/departments');
+            const response = await apiFetch('/api/departments?include_inactive=1');
             const departments = await response.json();
             if (!response.ok) throw new Error(departments.message || 'Unable to load departments.');
             select.innerHTML = '<option value="">Select Department...</option>' + departments.map(department =>
@@ -1208,22 +1211,14 @@
         }
     }
 
-    async function removeEmployee(employeeId) {
-        if (!window.confirm('Deactivate this employee account? Existing tasks and messages will be preserved.')) return;
-        try {
-            const response = await apiFetch(`/api/employees/${employeeId}`, { method: 'DELETE' });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.message || 'Unable to remove employee.');
-            await fetchEmployees();
-        } catch (error) {
-            window.alert(error.message);
-        }
+    async function fetchEmployeesAndDepts() {
+        await Promise.all([
+            fetchEmployees(),
+            fetchDashboardStats(),
+            loadEmployeeDepartments()
+        ]);
     }
 
-    function fetchEmployeesAndDepts() {
-        fetchEmployees();
-        fetchDashboardStats();
-        loadEmployeeDepartments();
-    }
+    window.refreshDepartmentDropdowns = fetchEmployeesAndDepts;
 </script>
 @endpush

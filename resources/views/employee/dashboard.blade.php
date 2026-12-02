@@ -164,13 +164,13 @@
 @endsection
 
 @push('scripts')
-<script>
+<script nonce="{{ $cspNonce }}">
     window.eclViewRole = 'employee';
     let employeeTasks = [];
     let employeeFilter = 'all';
 
     document.addEventListener('DOMContentLoaded', () => {
-        if (!localStorage.getItem('auth_token')) {
+        if (!sessionStorage.getItem('auth_token')) {
             window.location.replace('/login');
             return;
         }
@@ -294,8 +294,8 @@
             const dueText = task.due_date ? escapeHtml(task.due_date) : 'No deadline';
             return `
             <div class="col-12 col-xl-6">
-                <article class="card h-100 rounded-4 shadow-sm border-0 task-card ${accentClass}" role="button" tabindex="0"
-                    onclick="openTaskDetails(${Number(task.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaskDetails(${Number(task.id)})}">
+                <article class="card h-100 rounded-4 shadow-sm border-0 task-card" role="button" tabindex="0"
+                    data-action="open-task-details" data-keyboard-activate data-id="${Number(task.id)}">
                     <div class="card-body p-4 d-flex flex-column">
                         <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
                             <h6 class="fw-bold mb-0 text-dark">${escapeHtml(task.title || 'Untitled task')}</h6>

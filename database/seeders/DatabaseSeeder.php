@@ -111,20 +111,18 @@ class DatabaseSeeder extends Seeder
         }
 
         // 2. Fixed Master Admin User Create Karein
-        User::firstOrCreate(
-            ['email' => 'masteradmin@coalindia.in'],
-            [
+        $masterAdmin = User::firstOrNew(['email' => 'masteradmin@coalindia.in']);
+        if (!$masterAdmin->exists) {
+            $masterAdmin->fill([
                 'name' => 'Master Admin',
                 'password' => Hash::make($seedAdminPassword),
                 'phone' => '+91 8670676756',
-                'role' => 'admin',
-                'department' => 'CCMD', // Yeh field add kar di hai
                 'department_id' => $depts['CCMD']->id ?? 1,
                 'designation' => 'CCMD',
                 'branch' => 'CMD Office',
-                'status' => 'active'
-            ]
-        );
+            ]);
+            $masterAdmin->forceFill(['role' => 'admin', 'status' => 'active'])->save();
+        }
 
         
        $additionalUsers = [
@@ -136,7 +134,6 @@ class DatabaseSeeder extends Seeder
                 'phone' => '+91 9876543210',
                 'email' => 'tsdp.ecl.cil@coalindia.in',
                 'designation' => 'Chief Manager(HR)/TS to D(HR)',
-                'department' => 'DHR', 
                 'department_id' => $depts['DHR']->id ?? 8, // DHR department ki ID map hogi
                 'branch' => 'CMD Office', 
                 'status' => 'active'
@@ -146,21 +143,22 @@ class DatabaseSeeder extends Seeder
         foreach ($additionalUsers as $uData) {
             $isDualRole = str_contains($uData['role'], ',') ? 1 : 0;
 
-            User::firstOrCreate(
-                ['email' => $uData['email']],
-                [
+            $user = User::firstOrNew(['email' => $uData['email']]);
+            if (!$user->exists) {
+                $user->fill([
                     'name' => $uData['name'],
                     'password' => Hash::make($uData['password']),
+                    'phone' => $uData['phone'] ?? '+91 8670670001',
+                    'department_id' => $uData['department_id'] ?? null,
+                    'branch' => $uData['branch'] ?? null,
+                    'designation' => $uData['designation'],
+                ]);
+                $user->forceFill([
                     'role' => $uData['role'],
                     'is_dual_role' => $isDualRole,
-                    'phone' => $uData['phone'] ?? '+91 8670670001',
-                    'department' => $uData['department'],
-                    'department_id' => $uData['department_id'] ?? null, // Yeh add kiya hai
-                    'branch' => $uData['branch'] ?? null, // Yeh branch save karne ke liye zaroori hai
-                    'designation' => $uData['designation'],
-                    'status' => 'active'
-                ]
-            );
+                    'status' => 'active',
+                ])->save();
+            }
         }
     }
 }

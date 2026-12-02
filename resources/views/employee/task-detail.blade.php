@@ -168,7 +168,7 @@
 @endsection
 
 @push('scripts')
-<script>
+<script nonce="{{ $cspNonce }}">
     window.eclViewRole = 'employee';
     let currentEmployeeTask = null;
 
@@ -321,7 +321,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        if (!localStorage.getItem('auth_token')) {
+        if (!sessionStorage.getItem('auth_token')) {
             window.location.replace('/login');
             return;
         }

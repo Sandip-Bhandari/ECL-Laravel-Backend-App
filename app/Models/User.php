@@ -3,8 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -12,23 +14,19 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
-        'parent_id', 
         'name',
         'email',
-        'fcm_token',
         'password',
         'phone',
-        'department', 
-        'status',
-        'role',
-        'is_dual_role',
         'designation',
         'branch',
+        'department_id',
     ];
 
     protected $hidden = [
         'password',
         'remember_token',
+        'fcm_token',
     ];
 
     protected $casts = [
@@ -39,10 +37,10 @@ class User extends Authenticatable
     // --- RELATIONSHIPS ---
 
     
-    // 1. Department relation (Explicitly foreign key 'department' specify kar rahe hain)
-    public function department()
+    // Department records are shared and linked by department_id.
+    public function department(): BelongsTo
     {
-        return $this->belongsTo(Department::class, 'department', 'id');
+        return $this->belongsTo(Department::class);
     }
 
     // 2. Is user ka boss / parent kaun hai
@@ -61,5 +59,17 @@ class User extends Authenticatable
     public function subordinates()
     {
         return $this->hasMany(User::class, 'parent_id');
+    }
+
+    public function teamMembers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'admin_employee', 'admin_id', 'employee_id')
+            ->withTimestamps();
+    }
+
+    public function teamAdmins(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'admin_employee', 'employee_id', 'admin_id')
+            ->withTimestamps();
     }
 }

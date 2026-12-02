@@ -20,7 +20,7 @@ class AppServiceProvider extends ServiceProvider
 
             return [
                 Limit::perMinute(5)->by($request->ip()),
-                Limit::perMinute(5)->by($email.'|'.$request->ip()),
+                Limit::perMinute(5)->by('account:'.$email),
             ];
         });
     }

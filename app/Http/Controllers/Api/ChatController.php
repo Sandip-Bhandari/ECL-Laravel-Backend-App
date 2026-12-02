@@ -4,10 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\AppNotification;
 use App\Models\Task;
-use App\Services\FcmPushService;
+use App\Jobs\SendFcmPushNotification;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Message;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class ChatController extends Controller
 {
@@ -18,11 +19,17 @@ class ChatController extends Controller
         $messages = Message::with('user:id,name')
             ->where('task_id', $task->id)
             ->orderBy('created_at', 'asc')
-            ->get();
+            ->paginate(50);
 
         return response()->json([
             'status' => true,
-            'data' => $messages
+            'data' => $messages->items(),
+            'meta' => [
+                'current_page' => $messages->currentPage(),
+                'last_page' => $messages->lastPage(),
+                'per_page' => $messages->perPage(),
+                'total' => $messages->total(),
+            ],
         ]);
     }
 
@@ -61,7 +68,7 @@ class ChatController extends Controller
                 'type' => 'task_message',
             ]);
 
-            app(FcmPushService::class)->sendToUser($otherParticipantId, $title, $body, [
+            SendFcmPushNotification::dispatch($otherParticipantId, $title, $body, [
                 'task_id' => (string) $task->id,
                 'type' => 'task_message',
             ]);
@@ -76,9 +83,10 @@ class ChatController extends Controller
     private function authorizeParticipant(Request $request, Task $task): void
     {
         $user = $request->user();
-        $roles = array_map('trim', explode(',', (string) $user->role));
-        $hasAdminAccess = count(array_intersect($roles, ['admin', 'super_admin'])) > 0;
-        $isManager = in_array('manager', $roles, true);
+        $isSuperAdmin = $this->hasRole($user, 'super_admin');
+        $hasAdminAccess = $this->hasRole($user, 'admin');
+        $isManager = $this->hasRole($user, 'manager');
+        $isAdminCreatedTask = $hasAdminAccess && $task->created_by === $user->id;
         $isTaskParticipant = $task->assigned_to === $user->id
             || ($isManager && $task->created_by === $user->id);
         $isSubordinateTask = $isManager && (
@@ -87,9 +95,16 @@ class ChatController extends Controller
         );
 
         abort_unless(
-            $hasAdminAccess || $isTaskParticipant || $isSubordinateTask,
+            $isSuperAdmin || $isAdminCreatedTask || $isTaskParticipant || $isSubordinateTask,
             403,
             'You are not a participant in this task.'
         );
+    }
+
+    private function hasRole(\App\Models\User $user, string $role): bool
+    {
+        $token = $user->currentAccessToken();
+        return in_array($role, array_map('trim', explode(',', (string) $user->role)), true)
+            && (!($token instanceof PersonalAccessToken) || $token->can($role));
     }
 }

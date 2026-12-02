@@ -8,7 +8,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\TaskController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\ChatController;
-use App\Http\Middleware\RefreshSanctumToken;
+use App\Http\Middleware\EnsureActiveAccount;
 
 
 // --- PUBLIC AUTH ROUTE (Direct Login without OTP) ---
@@ -20,7 +20,7 @@ Route::post('/login', [AuthController::class, 'login'])
 Route::get('/departments', [DepartmentController::class, 'index']);
 
 // Authenticated Routes (Sanctum Protected)
-Route::middleware(['auth:sanctum', RefreshSanctumToken::class])->group(function () {
+Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
 
@@ -65,9 +65,15 @@ Route::middleware(['auth:sanctum', RefreshSanctumToken::class])->group(function 
         ->middleware('role:super_admin,admin,manager');
 
     // --- EMPLOYEE MANAGEMENT ---
+    Route::get('/employees/available', [EmployeeController::class, 'available'])
+        ->middleware('role:super_admin,admin');
+    Route::post('/employees/{employee}/attach', [EmployeeController::class, 'attach'])
+        ->middleware('role:super_admin,admin');
     Route::get('/employees', [EmployeeController::class, 'index'])
         ->middleware('role:super_admin,admin,manager');
     Route::post('/employees', [EmployeeController::class, 'store'])
+        ->middleware('role:super_admin,admin,manager');
+    Route::get('/employees/{employee}', [EmployeeController::class, 'show'])
         ->middleware('role:super_admin,admin,manager');
     Route::put('/employees/{employee}', [EmployeeController::class, 'update'])
         ->middleware('role:super_admin,admin,manager');

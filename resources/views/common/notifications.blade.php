@@ -114,7 +114,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce }}">
     let latestNotificationsCache = [];
 
     function formatNotifTime(val) {
@@ -169,7 +169,7 @@
                 : '<span class="badge rounded-pill bg-light text-muted border px-2 py-0.5" style="font-size: 10px;">Read</span>';
 
             return `
-                <div class="tms-notif-item ${stateClass}" data-notif-id="${escapeHtml(String(item.id ?? idx))}" onclick="handleNotificationClick(${idx})">
+                <div class="tms-notif-item ${stateClass}" data-notif-id="${escapeHtml(String(item.id ?? idx))}" data-action="open-common-notification" data-id="${idx}">
                     <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                         <div class="d-flex align-items-center gap-1.5 min-w-0">
                             ${unread ? '<span class="tms-unread-dot"></span>' : ''}

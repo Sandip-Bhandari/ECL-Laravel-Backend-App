@@ -214,7 +214,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce }}">
     function escapeWaText(str) {
         if (typeof escapeHtml === 'function') return escapeHtml(String(str ?? ''));
         return String(str ?? '')

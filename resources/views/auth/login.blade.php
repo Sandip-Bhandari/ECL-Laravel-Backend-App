@@ -7,13 +7,8 @@
     <title>ECL Task Management System - Portal Login</title>
     
     <!-- Bootstrap 5 & Icons -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
-    
-    <!-- Google Fonts: Plus Jakarta Sans -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet" integrity="sha384-Ay26V7L8bsJTsX9Sxclnvsn+hkdiwRnrjZJXqKmkIDobPgIIWBOVguEcQQLDuhfN" crossorigin="anonymous">
 
     <style>
         :root {
@@ -264,6 +259,21 @@
             box-shadow: none;
         }
 
+        .password-toggle {
+            border: none;
+            background: transparent;
+            color: var(--text-muted);
+            padding: 4px;
+            margin-left: 6px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .password-toggle:hover,
+        .password-toggle:focus {
+            color: var(--brand-primary);
+        }
+
         .btn-app-dark {
             background-color: var(--brand-primary);
             color: #FFFFFF;
@@ -359,7 +369,7 @@
 
         <!-- Bottom-Center Core Values & Version -->
         <div class="bottom-center-area">
-            <div class="system-version">Version 1.0.0 &bull; Developed by <a href="https://github.com/sandip-bhandari" target="_blank" rel="noopener noreferrer">Sandip</a></div>
+            <div class="system-version">Version 1.0.0 &bull; ECL Task Management</div>
         </div>
 
         <!-- Centered Glassmorphic Login Form -->
@@ -402,6 +412,9 @@
                         <div class="app-input-wrapper">
                             <i class="bi bi-lock-fill"></i>
                             <input type="password" id="password" class="app-input" placeholder="••••••••" required autocomplete="current-password">
+                            <button type="button" class="password-toggle" id="togglePassword" aria-label="Show password" aria-pressed="false">
+                                <i class="bi bi-eye-fill"></i>
+                            </button>
                         </div>
                     </div>
 
@@ -435,7 +448,7 @@
     </div>
 
     @include('partials.api-config')
-    <script>
+    <script nonce="{{ $cspNonce }}">
     let currentRole = 'employee';
 
     function setRole(role) {
@@ -447,6 +460,17 @@
         password.placeholder = 'Enter your password';
     }
     setRole('employee');
+
+    const passwordInput = document.getElementById('password');
+    const togglePassword = document.getElementById('togglePassword');
+    togglePassword.addEventListener('click', function () {
+        const isHidden = passwordInput.type === 'password';
+        passwordInput.type = isHidden ? 'text' : 'password';
+        this.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+        this.setAttribute('aria-pressed', isHidden ? 'true' : 'false');
+        this.querySelector('i').className = isHidden ? 'bi bi-eye-slash-fill' : 'bi bi-eye-fill';
+        passwordInput.focus();
+    });
 
     document.getElementById('loginForm').addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -503,17 +527,20 @@
                 }
 
                 localStorage.removeItem('auth_token');
-                localStorage.removeItem('user_info');
                 localStorage.removeItem('auth_admin_token');
                 localStorage.removeItem('auth_employee_token');
                 localStorage.removeItem('active_profile');
-                localStorage.setItem('auth_token', tokenToSave);
+                sessionStorage.removeItem('auth_token');
+                sessionStorage.removeItem('auth_admin_token');
+                sessionStorage.removeItem('auth_employee_token');
+                sessionStorage.removeItem('active_profile');
+                sessionStorage.setItem('auth_token', tokenToSave);
                 if (data.user) localStorage.setItem('user_info', JSON.stringify(data.user));
                 if (data.can_switch_profile) {
-                    localStorage.setItem('auth_admin_token', data.admin_token);
-                    localStorage.setItem('auth_employee_token', data.employee_token);
+                    sessionStorage.setItem('auth_admin_token', data.admin_token);
+                    sessionStorage.setItem('auth_employee_token', data.employee_token);
                 }
-                localStorage.setItem('active_profile', currentRole);
+                sessionStorage.setItem('active_profile', currentRole);
 
                 if (currentRole === 'admin') {
                     window.location.replace('/admin/dashboard');

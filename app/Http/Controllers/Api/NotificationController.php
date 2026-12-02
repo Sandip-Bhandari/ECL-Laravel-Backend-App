@@ -4,7 +4,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AppNotification;
 use App\Models\DeviceToken;
 use App\Models\Task;
-use App\Services\FcmPushService;
+use App\Jobs\SendFcmPushNotification;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -36,7 +36,7 @@ class NotificationController extends Controller
     public function storeDeviceToken(Request $request)
     {
         $data = $request->validate([
-            'device_token' => 'required|string',
+            'device_token' => 'required|string|max:255',
             'platform' => ['required', Rule::in(['android', 'ios', 'other'])],
         ]);
         $token = DeviceToken::updateOrCreate(
@@ -86,7 +86,7 @@ class NotificationController extends Controller
                 'message' => $message,
                 'type' => $type,
             ]);
-            app(FcmPushService::class)->sendToUser($task->assigned_to, $title, $message, [
+            SendFcmPushNotification::dispatch($task->assigned_to, $title, $message, [
                 'task_id' => (string) $task->id,
                 'type' => $type,
             ]);

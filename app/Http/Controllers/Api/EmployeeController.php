@@ -3,12 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Models\Department;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 
 class EmployeeController extends Controller
@@ -23,7 +24,7 @@ class EmployeeController extends Controller
         } elseif ($this->hasRole($currentUser, 'admin')) {
             $q->where(function ($query) use ($currentUser) {
                 $query->where('parent_id', $currentUser->id)
-                    ->orWhere('id', $currentUser->id);
+                    ->orWhereHas('teamAdmins', fn ($admins) => $admins->whereKey($currentUser->id));
             });
         } elseif ($this->hasRole($currentUser, 'manager')) {
             $q->where('parent_id', $currentUser->id);
@@ -34,8 +35,10 @@ class EmployeeController extends Controller
         if ($request->filled('search')) {
             $q->where(fn($x) => $x->where('name', 'like', '%' . $request->search . '%')->orWhere('email', 'like', '%' . $request->search . '%'));
         }
-        if ($request->filled('department')) {
-            $q->where('department', $request->department);
+        if ($request->filled('department_id')) {
+            $q->where('department_id', $request->integer('department_id'));
+        } elseif ($request->filled('department')) {
+            $q->whereHas('department', fn ($department) => $department->where('name', $request->input('department')));
         }
         if ($request->filled('role')) {
             $q->where('role', $request->role);
@@ -47,16 +50,86 @@ class EmployeeController extends Controller
         return response()->json($q->get()->map(fn($u) => $this->payload($u)));
     }
 
+    public function available(Request $request)
+    {
+        $currentUser = $request->user();
+        if (!$this->hasRole($currentUser, 'admin') && !$this->hasRole($currentUser, 'super_admin')) {
+            return response()->json(['message' => 'Only administrators can add existing employees.'], 403);
+        }
+
+        $query = User::query()
+            ->where('status', 'active')
+            ->whereIn('role', ['employee', 'admin,employee'])
+            ->whereKeyNot($currentUser->id)
+            ->where(function ($users) use ($currentUser) {
+                $users->whereNull('parent_id')
+                    ->orWhere('parent_id', '!=', $currentUser->id);
+            })
+            ->whereDoesntHave('teamAdmins', fn ($admins) => $admins->whereKey($currentUser->id))
+            ->orderBy('name');
+
+        if ($request->filled('search')) {
+            $search = $request->string('search')->toString();
+            $query->where(fn ($users) => $users
+                ->where('name', 'like', '%' . $search . '%')
+                ->orWhere('email', 'like', '%' . $search . '%'));
+        }
+
+        return response()->json($query->get()->map(fn (User $user) => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'designation' => $user->designation,
+            'department' => $this->departmentName($user),
+        ]));
+    }
+
+    public function attach(Request $request, User $employee)
+    {
+        $currentUser = $request->user();
+        if (!$this->hasRole($currentUser, 'admin') && !$this->hasRole($currentUser, 'super_admin')) {
+            return response()->json(['message' => 'Only administrators can add existing employees.'], 403);
+        }
+
+        if (
+            $employee->id === $currentUser->id
+            || !in_array($employee->role, ['employee', 'admin,employee'], true)
+            || $employee->status !== 'active'
+        ) {
+            return response()->json(['message' => 'Select an active employee account.'], 422);
+        }
+
+        if ($employee->parent_id === $currentUser->id) {
+            return response()->json(['message' => 'This employee is already in your team.'], 409);
+        }
+
+        $currentUser->teamMembers()->syncWithoutDetaching([$employee->id]);
+
+        return response()->json([
+            'message' => 'Existing employee added to your team.',
+            'user' => $this->payload($employee),
+        ], 200);
+    }
+
+    public function show(Request $request, User $employee)
+    {
+        if (!$this->canManageUser($request->user(), $employee)) {
+            return response()->json(['message' => 'You are not authorized to view this profile.'], 403);
+        }
+
+        return response()->json(['user' => $this->payload($employee)]);
+    }
+
     public function store(Request $request)
     {
         try {
             $data = $request->validate([
                 'name' => 'required|string|max:255',
-                'email' => 'required|email|unique:users,email',
-                'password' => 'required|string|min:12',
+                'email' => 'required|email|max:255|unique:users,email',
+                'password' => 'required|string|min:12|max:255',
                 'phone' => 'nullable|string|max:30',
                 'designation' => 'nullable|string|max:255',
-                'department' => 'nullable|string|max:255',
+                'department_id' => 'nullable|integer|exists:departments,id',
                 'branch' => 'nullable|string|max:255',
                 'role' => ['required', Rule::in(['super_admin', 'admin', 'manager', 'employee', 'admin,employee'])],
                 'is_dual_role' => 'nullable|boolean',
@@ -85,24 +158,18 @@ class EmployeeController extends Controller
                 ? ($data['parent_id'] ?? null)
                 : $currentUser->id;
 
-            if ($request->filled('department')) {
-                $data['department'] = $request->input('department');
-            } elseif ($request->filled('department_id')) {
-                $deptInput = $request->department_id;
-                if (is_numeric($deptInput)) {
-                    $dept = Department::find($deptInput);
-                    $data['department'] = $dept ? $dept->name : null;
-                } else {
-                    $data['department'] = $deptInput;
-                }
-            } else {
-                $data['department'] = null;
-            }
-            
-            unset($data['department_id']);
-
-            $u = User::create($data);
-            Log::info('Employee Created Successfully ID: ' . $u->id . ' under Parent ID: ' . $data['parent_id']);
+            $u = new User();
+            $u->fill(Arr::only($data, [
+                'name', 'email', 'password', 'phone', 'designation', 'department_id', 'branch',
+            ]));
+            $u->forceFill(Arr::only($data, [
+                'role', 'status', 'is_dual_role', 'parent_id',
+            ]))->save();
+            Log::info('Staff account created.', [
+                'actor_id' => $currentUser->id,
+                'user_id' => $u->id,
+                'parent_id' => $data['parent_id'],
+            ]);
 
             return response()->json([
                 'message' => 'Staff profile created successfully under your chain.', 
@@ -127,11 +194,12 @@ class EmployeeController extends Controller
 
         $data = $request->validate([
             'name' => 'sometimes|required|string|max:255',
-            'email' => ['sometimes', 'required', 'email', Rule::unique('users', 'email')->ignore($employee->id)],
-            'password' => 'sometimes|required|string|min:12',
+            'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($employee->id)],
+            'password' => 'sometimes|required|string|min:12|max:255',
+            'current_password' => 'sometimes|required|string|max:255',
             'phone' => 'nullable|string|max:30',
             'designation' => 'nullable|string|max:255',
-            'department' => 'nullable|string|max:255',
+            'department_id' => 'nullable|integer|exists:departments,id',
             'branch' => 'nullable|string|max:255',
             'role' => ['sometimes', Rule::in(['super_admin', 'admin', 'manager', 'employee', 'admin,employee'])],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -146,23 +214,19 @@ class EmployeeController extends Controller
             return response()->json(['message' => 'You cannot deactivate your own account.'], 422);
         }
 
+        $credentialChange = array_key_exists('email', $data) || array_key_exists('password', $data);
+        $currentPassword = $data['current_password'] ?? null;
+        unset($data['current_password']);
+        if ($credentialChange && (!is_string($currentPassword) || !Hash::check($currentPassword, $currentUser->password))) {
+            return response()->json([
+                'message' => 'Current password is required to change login credentials.',
+                'errors' => ['current_password' => ['The current password is incorrect.']],
+            ], 422);
+        }
+
         if (isset($data['role']) && $data['role'] === 'admin,employee') {
             $data['is_dual_role'] = true;
         }
-
-        if ($request->filled('department')) {
-            $data['department'] = $request->input('department');
-        } elseif ($request->filled('department_id')) {
-            $deptInput = $request->department_id;
-            if (is_numeric($deptInput)) {
-                $dept = Department::find($deptInput);
-                $data['department'] = $dept ? $dept->name : null;
-            } else {
-                $data['department'] = $deptInput;
-            }
-        }
-        
-        unset($data['department_id']);
 
         if (array_key_exists('password', $data)) { 
             $data['password'] = $data['password'] ? Hash::make($data['password']) : $employee->password; 
@@ -170,18 +234,38 @@ class EmployeeController extends Controller
         
         $deactivating = ($data['status'] ?? null) === 'inactive'
             && $employee->status !== 'inactive';
+        $previousRole = $employee->role;
+        $previousStatus = $employee->status;
+        $passwordChanging = array_key_exists('password', $data);
+        $profileData = Arr::only($data, [
+            'name', 'email', 'password', 'phone', 'designation', 'department_id', 'branch',
+        ]);
+        $privilegedData = Arr::only($data, ['role', 'status', 'is_dual_role']);
 
-        DB::transaction(function () use ($employee, $data, $deactivating) {
-            $employee->update($data);
+        DB::transaction(function () use ($employee, $profileData, $privilegedData, $deactivating, $passwordChanging) {
+            $employee->fill($profileData);
+            $employee->forceFill($privilegedData)->save();
 
-            if ($deactivating) {
+            if ($deactivating || $passwordChanging) {
                 $employee->tokens()->delete();
             }
         });
 
+        $updatedEmployee = $employee->fresh();
+        Log::info('Staff account updated.', [
+            'actor_id' => $currentUser->id,
+            'user_id' => $employee->id,
+            'changed_fields' => array_values(array_diff(array_keys($data), ['password'])),
+            'previous_role' => $previousRole,
+            'role' => $updatedEmployee->role,
+            'previous_status' => $previousStatus,
+            'status' => $updatedEmployee->status,
+            'credential_changed' => $credentialChange,
+        ]);
+
         return response()->json([
             'message' => 'Staff profile updated.', 
-            'user' => $this->payload($employee->fresh())
+            'user' => $this->payload($updatedEmployee)
         ]);
     }
 
@@ -197,10 +281,18 @@ class EmployeeController extends Controller
             return response()->json(['message' => 'Unauthorized: You can only remove your direct subordinates.'], 403);
         }
 
+        if ($this->hasRole($currentUser, 'admin') && !$this->hasRole($currentUser, 'super_admin')) {
+            return response()->json(['message' => 'User accounts cannot be deleted. Change the account status instead.'], 403);
+        }
+
         DB::transaction(function () use ($employee) {
-            $employee->update(['status' => 'inactive']);
+            $employee->forceFill(['status' => 'inactive'])->save();
             $employee->tokens()->delete();
         });
+        Log::warning('Staff account deactivated.', [
+            'actor_id' => $currentUser->id,
+            'user_id' => $employee->id,
+        ]);
 
         return response()->json(['message' => 'Staff account deactivated.']);
     }
@@ -214,13 +306,25 @@ class EmployeeController extends Controller
             'role' => $u->role,
             'phone' => $u->phone ?? null,
             'designation' => $u->designation ?? null,
-            'department' => $u->department ?? null,
+            'department_id' => $u->department_id,
+            'department' => $this->departmentName($u),
             'branch' => $u->branch ?? null,
             'status' => $u->status ?? 'active',
             'parent_id' => $u->parent_id ?? null,
             // App ke liye is_dual_role bhi payload mein bhej diya gaya hai taaki UI par switch button show ho sake
             'is_dual_role' => (bool) ($u->is_dual_role ?? ($u->role === 'admin,employee'))
         ]; 
+    }
+
+    private function departmentName(User $user): ?string
+    {
+        $department = $user->department;
+
+        if ($department instanceof Department) {
+            return $department->name;
+        }
+
+        return is_string($department) ? $department : null;
     }
 
     private function hasRole(?User $user, string $role): bool
@@ -240,7 +344,7 @@ class EmployeeController extends Controller
         }
 
         if ($this->hasRole($currentUser, 'admin')) {
-            return ['manager', 'employee'];
+            return ['admin', 'employee', 'admin,employee'];
         }
 
         if ($this->hasRole($currentUser, 'manager')) {
@@ -258,6 +362,7 @@ class EmployeeController extends Controller
 
         if ($this->hasRole($currentUser, 'admin')) {
             return $employee->parent_id === $currentUser->id
+                || $employee->teamAdmins()->whereKey($currentUser->id)->exists()
                 || $employee->id === $currentUser->id;
         }
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Message;
+use App\Models\DeviceToken;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\FcmPushService;
@@ -17,6 +18,7 @@ class TaskNotificationTest extends TestCase
         parent::setUp();
 
         Artisan::call('migrate:fresh', ['--force' => true]);
+        config(['queue.default' => 'sync']);
     }
 
     public function test_task_creation_notifies_the_assignee(): void
@@ -195,6 +197,50 @@ class TaskNotificationTest extends TestCase
         ]);
     }
 
+    public function test_task_creator_can_reject_a_completion_request(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', $manager->id);
+        $task = $this->createTask($manager, $employee, 'Approval for Completed');
+        $this->fakePush();
+
+        $this->actingAs($manager, 'sanctum')
+            ->putJson("/api/admin/tasks/{$task->id}", ['status' => 'In Progress'])
+            ->assertOk();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'In Progress',
+            'completed_at' => null,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $employee->id,
+            'task_id' => $task->id,
+            'title' => 'Task Completion Rejected',
+        ]);
+    }
+
+    public function test_task_creator_cannot_approve_completion_of_a_task_assigned_to_themself(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $task = Task::create([
+            'title' => 'Self-assigned task',
+            'created_by' => $manager->id,
+            'assigned_to' => $manager->id,
+            'priority' => 'Low',
+            'status' => 'Approval for Completed',
+        ]);
+
+        $this->actingAs($manager, 'sanctum')
+            ->putJson("/api/admin/tasks/{$task->id}", ['status' => 'Completed'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Approval for Completed',
+        ]);
+    }
+
     public function test_task_deletion_notifies_participants_without_a_dead_task_link(): void
     {
         $manager = $this->createUser('manager@example.test', 'manager');
@@ -249,6 +295,61 @@ class TaskNotificationTest extends TestCase
         );
     }
 
+    public function test_chat_history_is_paginated(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', $manager->id);
+        $task = $this->createTask($manager, $employee);
+
+        for ($index = 1; $index <= 55; $index++) {
+            Message::create([
+                'task_id' => $task->id,
+                'user_id' => $employee->id,
+                'message' => "Message {$index}",
+            ]);
+        }
+
+        $this->actingAs($manager, 'sanctum')
+            ->getJson("/api/tasks/{$task->id}/messages")
+            ->assertOk()
+            ->assertJsonCount(50, 'data')
+            ->assertJsonPath('meta.per_page', 50)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 55);
+    }
+
+    public function test_fcm_delivery_continues_after_a_device_token_failure(): void
+    {
+        $user = $this->createUser('employee@example.test', 'employee');
+        DeviceToken::create([
+            'user_id' => $user->id,
+            'device_token' => str_repeat('a', 150),
+            'platform' => 'android',
+        ]);
+        DeviceToken::create([
+            'user_id' => $user->id,
+            'device_token' => str_repeat('b', 150),
+            'platform' => 'android',
+        ]);
+
+        $attempts = 0;
+        $messaging = $this->createMock(\Kreait\Firebase\Contract\Messaging::class);
+        $messaging->expects($this->exactly(2))
+            ->method('send')
+            ->willReturnCallback(function () use (&$attempts): array {
+                if (++$attempts === 1) {
+                    throw new \RuntimeException('invalid device token');
+                }
+
+                return [];
+            });
+        $this->app->instance(\Kreait\Firebase\Contract\Messaging::class, $messaging);
+        $this->assertSame(2, DeviceToken::where('user_id', $user->id)->count());
+        app(FcmPushService::class)->sendToUser($user->id, 'Title', 'Body');
+
+        $this->assertSame(2, $attempts);
+    }
+
     private function fakePush(): RecordingFcmPushService
     {
         $push = new RecordingFcmPushService();
@@ -289,14 +390,15 @@ class TaskNotificationTest extends TestCase
 
     private function createUser(string $email, string $role, ?int $parentId = null): User
     {
-        return User::create([
+        $user = new User();
+        $user->fill([
             'name' => ucfirst(strstr($email, '@', true)),
             'email' => $email,
             'password' => Hash::make('valid-password'),
-            'role' => $role,
-            'status' => 'active',
-            'parent_id' => $parentId,
         ]);
+        $user->forceFill(['role' => $role, 'status' => 'active', 'parent_id' => $parentId])->save();
+
+        return $user;
     }
 
     private function createTask(User $creator, User $assignee, string $status = 'Pending'): Task
@@ -314,6 +416,10 @@ class TaskNotificationTest extends TestCase
 class RecordingFcmPushService extends FcmPushService
 {
     public array $messages = [];
+
+    public function __construct()
+    {
+    }
 
     public function sendToUser(int $userId, string $title, string $body, array $data = []): void
     {

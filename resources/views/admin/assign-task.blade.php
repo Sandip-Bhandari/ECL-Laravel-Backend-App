@@ -129,7 +129,10 @@
             <!-- Department & Employee Row -->
             <div class="row g-3 mb-3.5">
                 <div class="col-md-6">
-                    <label class="form-label mb-1.5">Target Department *</label>
+                    <div class="d-flex align-items-center justify-content-between">
+                        <label class="form-label mb-1.5">Target Department *</label>
+                        <button type="button" class="btn btn-link btn-sm text-warning p-0 mb-1.5" onclick="openAddDeptModal()">+ Add Department</button>
+                    </div>
                     <div class="input-group">
                         <span class="input-group-text input-group-text-custom ps-3 pe-2"><i class="bi bi-building"></i></span>
                         <select id="pageDeptSelect" class="form-select app-custom-input border-start-0 py-2.5 shadow-none" required>
@@ -203,12 +206,13 @@
         </form>
     </div>
 </div>
+@include('components.modal-add-dept')
 @endsection
 
 @push('scripts')
-<script>
+<script nonce="{{ $cspNonce }}">
     document.addEventListener('DOMContentLoaded', async () => {
-        const token = localStorage.getItem('auth_token');
+        const token = sessionStorage.getItem('auth_token');
         if (!token) {
             window.location.replace('/login');
             return;
@@ -235,14 +239,14 @@
 
     async function loadDropdownData() {
         const headers = {
-            'Authorization': 'Bearer ' + localStorage.getItem('auth_token'),
+            'Authorization': 'Bearer ' + sessionStorage.getItem('auth_token'),
             'Accept': 'application/json'
         };
 
         try {
-            const [empRes, deptRes] = await Promise.all([
+            const [empRes] = await Promise.all([
                 fetch(window.eclApiUrl('/api/employees'), { headers }),
-                fetch(window.eclApiUrl('/api/departments'), { headers })
+                loadDepartmentOptions(headers)
             ]);
 
             if (empRes.ok) {
@@ -255,20 +259,37 @@
             } else {
                 throw new Error('Unable to load employees.');
             }
-
-            if (deptRes.ok) {
-                const deptData = await deptRes.json();
-                const departments = Array.isArray(deptData) ? deptData : (deptData.departments || deptData.data || []);
-                const deptSelect = document.getElementById('pageDeptSelect');
-                departments.forEach(dept => {
-                    deptSelect.insertAdjacentHTML('beforeend', `<option value="${Number(dept.id)}">${escapeHtml(dept.name)}</option>`);
-                });
-            } else {
-                throw new Error('Unable to load departments.');
-            }
         } catch (err) {
             window.alert(err.message || 'Unable to load task assignment options.');
         }
+    }
+
+    async function loadDepartmentOptions(headers) {
+        const requestHeaders = headers || {
+            'Authorization': 'Bearer ' + sessionStorage.getItem('auth_token'),
+            'Accept': 'application/json'
+        };
+        const response = await fetch(window.eclApiUrl('/api/departments?include_inactive=1'), {
+            headers: requestHeaders
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Unable to load departments.');
+
+        const departments = Array.isArray(data) ? data : (data.departments || data.data || []);
+        const select = document.getElementById('pageDeptSelect');
+        select.innerHTML = '<option value="">Select Department</option>';
+        departments.forEach(department => {
+            select.insertAdjacentHTML(
+                'beforeend',
+                `<option value="${Number(department.id)}">${escapeHtml(department.name)}</option>`
+            );
+        });
+    }
+
+    window.refreshDepartmentDropdowns = loadDepartmentOptions;
+
+    function openAddDeptModal() {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('addDeptModal')).show();
     }
 
     async function submitTaskForm(e) {

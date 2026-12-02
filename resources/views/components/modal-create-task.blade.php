@@ -28,7 +28,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce }}">
     document.getElementById('createTaskForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const res = await apiFetch('/api/admin/tasks', {

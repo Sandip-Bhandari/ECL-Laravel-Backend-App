@@ -10,12 +10,16 @@ use Illuminate\Support\Facades\Log;
 class DepartmentController extends Controller
 {
     // 1. Simple active departments fetch karne ke liye (Flat list)
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $departments = Department::query()
-                ->orderBy('name')
-                ->get(['id', 'parent_id', 'name', 'code']);
+            $query = Department::query()->orderBy('name');
+
+            if (!$request->boolean('include_inactive')) {
+                $query->where('is_active', true);
+            }
+
+            $departments = $query->get(['id', 'parent_id', 'name', 'code', 'is_active']);
 
             return response()->json($departments, 200);
         } catch (\Exception $e) {

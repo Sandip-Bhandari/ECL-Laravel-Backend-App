@@ -7,24 +7,33 @@ use App\Models\AppNotification;
 use App\Models\Task;
 use App\Models\TaskAttachment;
 use App\Models\User;
-use App\Services\FcmPushService;
+use App\Jobs\SendFcmPushNotification;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class TaskController extends Controller
 {
    public function index(Request $request)
     {
         $user = $request->user();
+       $request->validate([
+           'per_page' => 'sometimes|integer|min:1|max:100',
+           'search' => 'sometimes|string|max:255',
+       ]);
         
-        $q = Task::with(['department', 'assignee', 'creator', 'comments.user', 'attachments'])
+       $q = Task::with(['department', 'assignee', 'creator', 'attachments'])
             ->latest();
 
-        // Admins see all tasks; managers and employees are scoped to their users.
-        if (!$this->hasAdminRole($user)) {
+        if ($this->hasSuperAdminRole($user)) {
+            // Super admins can see the complete organization.
+        } elseif ($this->hasAdminRole($user)) {
+            $q->where('created_by', $user->id);
+        } else {
             $this->applyUserTaskScope($q, $user);
         }
 
@@ -39,6 +48,13 @@ class TaskController extends Controller
         if ($request->filled('assigned_to')) {
             $q->where('assigned_to', $request->integer('assigned_to'));
         }
+
+        if ($request->filled('search')) {
+            $search = $request->string('search')->toString();
+            $q->where(fn (Builder $query) => $query
+                ->where('title', 'like', '%'.$search.'%')
+                ->orWhere('description', 'like', '%'.$search.'%'));
+        }
         
         // Filter for created_by (Includes both created and assigned tasks for that user)
         if ($request->filled('created_by')) {
@@ -49,25 +65,30 @@ class TaskController extends Controller
             });
         }
 
-        return response()->json($q->get()->map(fn($t) => $this->payload($t)));
+        $tasks = $q->paginate($request->integer('per_page', 25));
+        $tasks->getCollection()->transform(fn ($task) => $this->payload($task));
+
+        return response()->json($tasks);
     }
 
     public function getEmployeeTasks(Request $request)
     {
         $user = $request->user();
-        
-        $tasks = Task::with(['department', 'assignee', 'creator', 'comments.user', 'attachments'])
+        $request->validate(['per_page' => 'sometimes|integer|min:1|max:100']);
+
+        $tasks = Task::with(['department', 'assignee', 'creator', 'attachments'])
             ->where('assigned_to', $user->id)
             ->latest()
-            ->get();
+            ->paginate($request->integer('per_page', 25));
+        $tasks->getCollection()->transform(fn ($task) => $this->payload($task));
 
-        return response()->json($tasks->map(fn($t) => $this->payload($t)));
+        return response()->json($tasks);
     }
 
     public function show(Request $request, Task $task) 
     { 
         $this->authorizeView($request->user(), $task); 
-        return response()->json($this->payload($task->load(['department', 'assignee', 'creator', 'comments.user', 'attachments']))); 
+        return response()->json($this->payload($task->load(['department', 'assignee', 'creator', 'attachments'])));
     }
 
     public function downloadAttachment(Request $request, Task $task, TaskAttachment $attachment)
@@ -89,40 +110,14 @@ class TaskController extends Controller
         try {
             $currentUser = $request->user(); 
 
-            // 1. Department Name to ID conversion with safety
-            if ($request->has('department') && !$request->has('department_id')) {
-                $deptName = $request->input('department');
-                $dept = \App\Models\Department::where('name', 'like', '%' . $deptName . '%')->first();
-                if ($dept) {
-                    $request->merge(['department_id' => $dept->id]);
-                } else {
-                    return response()->json([
-                        'message' => "Department '{$deptName}' database mein nahi mila."
-                    ], 422);
-                }
-            }
-
-            // 2. Employee Name to ID conversion with safety
-            if ($request->has('assigned_to') && !is_numeric($request->input('assigned_to'))) {
-                $empName = $request->input('assigned_to');
-                $employee = \App\Models\User::where('name', 'like', '%' . $empName . '%')->first();
-                if ($employee) {
-                    $request->merge(['assigned_to' => $employee->id]);
-                } else {
-                    return response()->json([
-                        'message' => "Employee '{$empName}' database mein nahi mila. Kripya sahi naam chunein."
-                    ], 422);
-                }
-            }
-
             $data = $request->validate([
                 'title' => 'required|string|max:255',
-                'description' => 'nullable|string',
-                'department_id' => 'nullable|exists:departments,id',
-                'assigned_to' => 'nullable|exists:users,id',
+                'description' => 'nullable|string|max:5000',
+                'department_id' => 'nullable|integer|exists:departments,id',
+                'assigned_to' => 'nullable|integer|exists:users,id',
                 'priority' => ['required', Rule::in(['High', 'Medium', 'Low'])],
-                'status' => ['nullable', Rule::in(['Pending', 'In Progress', 'Approval for Completed', 'Completed'])],
-                'due_date' => 'nullable|date',
+                'status' => ['nullable', Rule::in(['Pending'])],
+                'due_date' => 'nullable|date_format:Y-m-d|after_or_equal:today',
                 'attachment' => 'nullable|file|max:10240|mimes:pdf,png,jpg,jpeg,doc,docx,xls,xlsx'
             ]);
 
@@ -171,6 +166,8 @@ class TaskController extends Controller
                 return $newTask;
             });
 
+            Log::info('Task created.', ['task_id' => $task->id, 'actor_id' => $currentUser->id]);
+
             return response()->json([
                 'message' => 'Task created and assigned successfully.',
                 'task' => $this->payload($task->load(['department', 'assignee', 'creator', 'attachments']))
@@ -195,23 +192,38 @@ class TaskController extends Controller
     public function update(Request $request, Task $task)
     {
         $currentUser = $request->user();
-        $roles = array_map('trim', explode(',', (string) $currentUser->role));
-        $hasAdminRole = $this->hasAdminRole($currentUser) || in_array('manager', $roles, true);
+        $canDecideCompletion = $this->hasAdminRole($currentUser) || $this->hasUserRole($currentUser, 'manager');
 
-        if (!$this->hasAdminRole($currentUser)) {
+        if (!$this->hasSuperAdminRole($currentUser)) {
             $this->authorizeView($currentUser, $task);
         }
 
         $data = $request->validate([
             'title' => 'sometimes|required|string|max:255',
-            'description' => 'nullable|string',
-            'department_id' => 'nullable|exists:departments,id',
-            'assigned_to' => 'nullable|exists:users,id',
+            'description' => 'nullable|string|max:5000',
+            'department_id' => 'nullable|integer|exists:departments,id',
+            'assigned_to' => 'nullable|integer|exists:users,id',
             'priority' => ['sometimes', Rule::in(['High', 'Medium', 'Low'])],
             'status' => [Rule::in(['Pending', 'In Progress', 'Approval for Completed', 'Completed'])],
-            'due_date' => 'nullable|date_format:Y-m-d',
+            'due_date' => 'nullable|date_format:Y-m-d|after_or_equal:today',
             'attachment' => 'nullable|file|max:10240|mimes:pdf,png,jpg,jpeg,doc,docx,xls,xlsx'
         ]);
+
+        $detailsRequested = array_intersect(
+            ['title', 'description', 'department_id', 'assigned_to', 'priority', 'due_date', 'attachment'],
+            array_keys($data)
+        );
+        $isManagerOverCreator = $this->hasUserRole($currentUser, 'manager')
+            && $currentUser->children()->whereKey($task->created_by)->exists();
+        $canEditDetails = $this->hasSuperAdminRole($currentUser)
+            || ($task->created_by === $currentUser->id
+                && ($this->hasAdminRole($currentUser) || $this->hasUserRole($currentUser, 'manager')))
+            || $isManagerOverCreator;
+        abort_if(
+            $detailsRequested && !$canEditDetails,
+            403,
+            'Only the task creator or an authorized manager can edit task details.'
+        );
 
         if (isset($data['assigned_to']) && !$this->hasAdminRole($currentUser)
             && !$this->canManageTaskUser($currentUser, (int) $data['assigned_to'])) {
@@ -227,16 +239,18 @@ class TaskController extends Controller
             $isAssignee = $task->assigned_to === $currentUser->id;
             $isCreator = $task->created_by === $currentUser->id;
             $assigneeCanUpdate = $isAssignee
+                && $task->status !== 'Completed'
                 && in_array($data['status'], ['Pending', 'In Progress', 'Approval for Completed'], true);
-            $creatorCanApprove = $isCreator
-                && $hasAdminRole
+            $creatorCanDecide = $isCreator
+                && !$isAssignee
+                && $canDecideCompletion
                 && $task->status === 'Approval for Completed'
-                && $data['status'] === 'Completed';
+                && in_array($data['status'], ['Completed', 'In Progress'], true);
 
             abort_unless(
-                $assigneeCanUpdate || $creatorCanApprove,
+                $assigneeCanUpdate || $creatorCanDecide,
                 403,
-                'Only the task assignee can update progress, and only the task creator can approve completion.'
+                'Only the task assignee can update progress, and only the task creator can approve or reject completion.'
             );
         }
 
@@ -270,6 +284,7 @@ class TaskController extends Controller
             $request,
             $actorId,
             $oldAssignee,
+            $oldStatus,
             $assignmentChanged,
             $statusChanged,
             $detailsChanged
@@ -324,26 +339,44 @@ class TaskController extends Controller
                 $actorId
             );
             if ($changes && $recipients) {
+                $completionRejected = $oldStatus === 'Approval for Completed'
+                    && $task->status === 'In Progress';
                 $this->notifyTaskUsers(
                     $recipients,
                     $task->id,
-                    'Task Updated',
-                    implode('. ', $changes) . ' for "' . $task->title . '".',
+                    $completionRejected ? 'Task Completion Rejected' : 'Task Updated',
+                    $completionRejected
+                        ? 'The completion request for "' . $task->title . '" was rejected.'
+                        : implode('. ', $changes) . ' for "' . $task->title . '".',
                     $statusChanged ? 'task_status' : 'task_updated',
                     ['status' => (string) $task->status]
                 );
             }
         });
 
+        if ($statusChanged || $assignmentChanged || $detailsChanged) {
+            Log::info('Task updated.', [
+                'task_id' => $task->id,
+                'actor_id' => $actorId,
+                'status_changed' => $statusChanged,
+                'previous_status' => $oldStatus,
+                'status' => $task->status,
+                'assignment_changed' => $assignmentChanged,
+                'previous_assignee_id' => $oldAssignee,
+                'assignee_id' => $task->assigned_to,
+            ]);
+        }
+
         return response()->json([
             'message' => 'Task updated.',
-            'task' => $this->payload($task->fresh(['department', 'assignee', 'creator', 'comments.user', 'attachments']))
+            'task' => $this->payload($task->fresh(['department', 'assignee', 'creator', 'attachments']))
         ]);
     }
 
     public function updateMyTask(Request $request, Task $task)
     {
         abort_unless($task->assigned_to === $request->user()->id, 403, 'This task is not assigned to you.');
+        abort_if($task->status === 'Completed', 403, 'Completed tasks cannot be reopened.');
         
         $data = $request->validate([
             'status' => [Rule::in(['Pending', 'In Progress', 'Approval for Completed'])]
@@ -386,12 +419,24 @@ class TaskController extends Controller
     public function destroy(Request $request, Task $task) 
     { 
         $currentUser = $request->user();
-        $roles = array_map('trim', explode(',', (string) $currentUser->role));
-        $isManager = in_array('manager', $roles, true);
+        $isManager = $this->hasUserRole($currentUser, 'manager');
 
-        if ($isManager) {
-            $this->authorizeView($currentUser, $task);
-        } elseif (!$this->hasAdminRole($currentUser) && $task->created_by !== $currentUser->id) {
+        if ($this->hasAdminRole($currentUser) && !$this->hasSuperAdminRole($currentUser)) {
+            return response()->json(['message' => 'Admins cannot delete tasks.'], 403);
+        }
+
+        if ($this->hasSuperAdminRole($currentUser)) {
+            // Super admins can delete any task.
+        } elseif ($this->hasAdminRole($currentUser)) {
+            abort_unless($task->created_by === $currentUser->id, 403, 'You can only delete tasks you created.');
+        } elseif ($isManager) {
+            abort_unless(
+                $task->created_by === $currentUser->id
+                    || $currentUser->children()->whereKey($task->created_by)->exists(),
+                403,
+                'You can only delete tasks created within your reporting chain.'
+            );
+        } elseif ($task->created_by !== $currentUser->id) {
             return response()->json(['message' => 'Unauthorized to delete this task.'], 403);
         }
 
@@ -412,6 +457,7 @@ class TaskController extends Controller
 
             $task->delete();
         });
+        Log::info('Task deleted.', ['task_id' => $task->id, 'actor_id' => $currentUser->id]);
         return response()->json(['message' => 'Task deleted.']); 
     }
 
@@ -447,7 +493,7 @@ class TaskController extends Controller
             $pushData['type'] = $type;
 
             DB::afterCommit(static function () use ($userId, $title, $message, $pushData): void {
-                app(FcmPushService::class)->sendToUser($userId, $title, $message, $pushData);
+                SendFcmPushNotification::dispatch($userId, $title, $message, $pushData);
             });
         }
     }
@@ -467,8 +513,7 @@ class TaskController extends Controller
 
     private function authorizeView(User $user, Task $task): void 
     { 
-        $roles = array_map('trim', explode(',', (string) $user->role));
-        $isManager = in_array('manager', $roles, true);
+        $isManager = $this->hasUserRole($user, 'manager');
         $isTaskParticipant = $task->assigned_to === $user->id
             || ($isManager && $task->created_by === $user->id);
         $isSubordinateTask = $isManager && (
@@ -476,8 +521,10 @@ class TaskController extends Controller
             || $user->children()->whereKey($task->assigned_to)->exists()
         );
 
+        $isAdminCreatedTask = $this->hasAdminRole($user) && $task->created_by === $user->id;
+
         abort_unless(
-            $this->hasAdminRole($user) || $isTaskParticipant || $isSubordinateTask,
+            $this->hasSuperAdminRole($user) || $isAdminCreatedTask || $isTaskParticipant || $isSubordinateTask,
             403,
             'You are not a participant in this task.'
         );
@@ -485,8 +532,7 @@ class TaskController extends Controller
 
     private function applyUserTaskScope(Builder $query, User $user): void
     {
-        $roles = array_map('trim', explode(',', (string) $user->role));
-        if (!in_array('manager', $roles, true)) {
+        if (!$this->hasUserRole($user, 'manager')) {
             $query->where('assigned_to', $user->id);
             return;
         }
@@ -506,7 +552,30 @@ class TaskController extends Controller
     private function hasAdminRole(User $user): bool
     {
         $roles = array_map('trim', explode(',', (string) $user->role));
-        return count(array_intersect($roles, ['admin', 'super_admin'])) > 0;
+        foreach (['admin', 'super_admin'] as $role) {
+            if (in_array($role, $roles, true) && $this->tokenAllowsRole($user, $role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function hasSuperAdminRole(User $user): bool
+    {
+        return $this->hasUserRole($user, 'super_admin');
+    }
+
+    private function hasUserRole(User $user, string $role): bool
+    {
+        return in_array($role, array_map('trim', explode(',', (string) $user->role)), true)
+            && $this->tokenAllowsRole($user, $role);
+    }
+
+    private function tokenAllowsRole(User $user, string $role): bool
+    {
+        $token = $user->currentAccessToken();
+        return !($token instanceof PersonalAccessToken) || $token->can($role);
     }
 
     private function payload(Task $t): array 

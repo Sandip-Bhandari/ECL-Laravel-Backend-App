@@ -50,7 +50,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce }}">
     let commonNotifsStore = [];
 
     function escapeCommonNotifHtml(str) {
@@ -115,7 +115,7 @@
                 : '<span class="badge rounded-pill bg-light text-muted border">Read</span>';
 
             return `
-                <div class="tms-common-notif-card ${unread ? 'is-unread' : 'is-read'}" onclick="markSingleCommonNotifRead(${idx})">
+                <div class="tms-common-notif-card ${unread ? 'is-unread' : 'is-read'}" data-action="mark-common-notification-read" data-id="${idx}">
                     <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                         <strong class="text-dark small">${escapeCommonNotifHtml(title)}</strong>
                         <div class="d-flex align-items-center gap-1.5 flex-shrink-0">
