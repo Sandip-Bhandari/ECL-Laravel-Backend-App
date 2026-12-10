@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="ECL Task Management System purpose, usage guidance, security and privacy information, and terms of use.">
-    <title>Security, Privacy &amp; Terms - ECL TMS</title>
+    <meta name="description" content="Privacy policy, data use, retention, account requests, and terms for the ECL Task Management System.">
+    <title>Privacy Policy &amp; Terms - ECL TMS</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css" rel="stylesheet" integrity="sha384-l4UPAMHGzl7zwogLW4nOwaU2XTk6oiM1jhCRQstZEndoIiA2I5bg6fST3wzBSRBD" crossorigin="anonymous">
     <style>
@@ -36,8 +36,8 @@
         <header class="policy-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
             <div>
                 <p class="text-warning fw-semibold mb-1">ECL Task Management System</p>
-                <h1 class="h2 fw-bold mb-1">Security, Privacy &amp; Terms</h1>
-                <p class="text-white-50 mb-0">Purpose, safe use, and important account guidance</p>
+                <h1 class="h2 fw-bold mb-1">Privacy Policy &amp; Terms</h1>
+                <p class="text-white-50 mb-0">How ECL TMS uses work and account information</p>
             </div>
             <a href="{{ route('login') }}" class="btn btn-outline-light rounded-pill px-3">
                 <i class="bi bi-arrow-left me-1"></i> Back to login
@@ -110,9 +110,44 @@
                         <div class="d-flex gap-3 align-items-start">
                             <span class="policy-icon"><i class="bi bi-eye"></i></span>
                             <div>
-                                <h2 class="fw-bold">Privacy and work information</h2>
-                                <p>Task details, status updates, discussions, and account information may be visible to people authorized for the relevant work or administration. Share only information needed for work, keep messages professional, and do not post passwords, login codes, or unrelated sensitive personal information.</p>
-                                <p class="mb-0">Use the application and its data in accordance with your organization's policies. Contact your organization for questions about data handling, retention, or access.</p>
+                                <h2 class="fw-bold">Information processed</h2>
+                                <ul class="ps-3 mb-0">
+                                    <li>Account details supplied by your organization, such as your name, work email, phone number, role, department, designation, and branch.</li>
+                                    <li>Work information, including assigned tasks, descriptions, due dates, progress, comments, messages, and uploaded attachments.</li>
+                                    <li>Device notification tokens used to deliver push notifications.</li>
+                                    <li>Security and diagnostic information, including account identifiers, login outcomes, and IP addresses recorded in security logs.</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </article>
+            </section>
+
+            <section class="col-12 col-md-6">
+                <article class="card policy-card shadow-sm h-100">
+                    <div class="card-body p-4">
+                        <div class="d-flex gap-3 align-items-start">
+                            <span class="policy-icon"><i class="bi bi-gear"></i></span>
+                            <div>
+                                <h2 class="fw-bold">Use and sharing</h2>
+                                <p>Information is used to authenticate accounts, apply role-based access, assign and track work, support task discussions, and deliver requested notifications. Authorized administrators and managers may access work information as required by their roles.</p>
+                                <p>Firebase Cloud Messaging (provided by Google) processes device notification tokens and notification content to deliver push notifications. The organization's hosting and database providers process information to operate the service.</p>
+                                <p class="mb-0">Passwords are stored by the backend as hashes. The Android app keeps session tokens in private app storage and excludes those preferences from Android backup and device transfer.</p>
+                            </div>
+                        </div>
+                    </div>
+                </article>
+            </section>
+
+            <section class="col-12 col-md-6">
+                <article class="card policy-card shadow-sm h-100">
+                    <div class="card-body p-4">
+                        <div class="d-flex gap-3 align-items-start">
+                            <span class="policy-icon"><i class="bi bi-clock-history"></i></span>
+                            <div>
+                                <h2 class="fw-bold">Retention and account requests</h2>
+                                <p>Accounts are provided and managed by the organization; the app does not offer self-service account creation or deletion. Contact your organization's administrator through its official support channel to request access, correction, or deletion of account information.</p>
+                                <p class="mb-0">The organization determines retention of work records under its operational and legal requirements. Deactivating an account prevents sign-in but does not by itself delete associated work records. Ask the organization about its retention schedule and any backup or log retention.</p>
                             </div>
                         </div>
                     </div>
@@ -140,8 +175,11 @@
         </div>
 
         <footer class="text-center text-white-50 mt-4">
-            <p class="mb-1">Created by Intern Sandip Bhandari</p>
-            <small>This page provides general app guidance; follow your organization's official security and privacy policies.</small>
+            <p class="mb-1">ECL Task Management System</p>
+            <small>
+                For privacy, access, correction, or deletion requests, contact your organization's administrator or
+                <a href="https://sandip-bhandari.github.io/Sandip-Bhandari/contact.html" target="_blank" rel="noopener noreferrer">use the official support contact</a>.
+            </small>
         </footer>
     </main>
 </body>

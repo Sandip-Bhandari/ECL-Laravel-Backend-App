@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Department;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class DepartmentController extends Controller
 {
@@ -15,7 +16,14 @@ class DepartmentController extends Controller
         try {
             $query = Department::query()->orderBy('name');
 
-            if (!$request->boolean('include_inactive')) {
+            $includeInactive = $request->boolean('include_inactive');
+            if ($includeInactive && !$this->canViewInactiveDepartments($request)) {
+                return response()->json([
+                    'message' => 'You are not authorized to view inactive departments.'
+                ], 403);
+            }
+
+            if (!$includeInactive) {
                 $query->where('is_active', true);
             }
 
@@ -28,6 +36,26 @@ class DepartmentController extends Controller
                 'message' => 'Failed to fetch departments'
             ], 500);
         }
+    }
+
+    private function canViewInactiveDepartments(Request $request): bool
+    {
+        $user = $request->user();
+        if (!$user) {
+            return false;
+        }
+
+        $userRoles = array_map('trim', explode(',', (string) $user->role));
+        $token = $user->currentAccessToken();
+
+        foreach (['super_admin', 'admin'] as $role) {
+            $tokenAllowsRole = !$token instanceof PersonalAccessToken || $token->can($role);
+            if (in_array($role, $userRoles, true) && $tokenAllowsRole) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 2. Hierarchical Tree format mein departments fetch karne ke liye (Chain System)

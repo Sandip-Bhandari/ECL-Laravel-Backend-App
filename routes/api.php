@@ -16,13 +16,11 @@ Route::post('/login', [AuthController::class, 'login'])
     ->middleware('throttle:login')
     ->name('login');
 
-// Public Department Route
-Route::get('/departments', [DepartmentController::class, 'index']);
-
 // Authenticated Routes (Sanctum Protected)
 Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
+    Route::get('/departments', [DepartmentController::class, 'index']);
 
     // --- GENERAL & SHARED TASK ROUTES ---
     Route::get('/tasks', [TaskController::class, 'index']);

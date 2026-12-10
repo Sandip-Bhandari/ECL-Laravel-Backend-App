@@ -117,11 +117,13 @@ Attachment URLs require the same `Authorization: Bearer` header and are limited 
 
 For the deployed API, use this base URL in Android:
 
-`https://eclnet.co.in/test-backend/public/api/`
+`https://taskapp.eclnet.co.in/api/`
 
 For local development, set `API_BASE_URL` in the website's `.env` to the same API host used by Android. The website and app then use the same API and data. Leave it empty to use the local Laravel API; set it to the deployed URL only when you intend to use live data.
 
 The Android project uses Firebase Cloud Messaging. Place the Firebase Android config at `ECLAPP/app/google-services.json` and use the same Firebase project for the backend's Firebase Admin SDK credentials. The backend service-account JSON is private and must not be committed; set its path with `FIREBASE_CREDENTIALS` in the backend `.env`.
+
+The Android release application ID is `taskapp.eclnet.co.in`. Register that exact package name in Firebase and replace `google-services.json` before building; the existing file is still registered for `com.example.eclapp`. The checked-in `public/downloads/ECL_TMS.apk` is a legacy build using the old package ID and API URL. Do not publish it; build a new, organization-signed Android App Bundle (AAB) and keep the upload keystore outside source control. Configure release signing with the `ECL_UPLOAD_STORE_FILE`, `ECL_UPLOAD_STORE_PASSWORD`, `ECL_UPLOAD_KEY_ALIAS`, and `ECL_UPLOAD_KEY_PASSWORD` environment variables; never commit their values.
 
 The app's login calls `POST /api/login` and stores the returned Sanctum token. Password authentication is required for every role. The app registers its FCM token after successful login.
 

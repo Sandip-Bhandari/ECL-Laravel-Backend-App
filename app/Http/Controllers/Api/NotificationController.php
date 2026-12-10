@@ -53,7 +53,7 @@ class NotificationController extends Controller
 
     public function sendDeadlineAlerts(): void
     {
-        $tasks = Task::where('status', '!=', 'Completed')
+        $tasks = Task::whereIn('status', ['Pending', 'In Progress'])
             ->whereNotNull('assigned_to')
             ->whereNotNull('due_date')
             ->whereDate('due_date', '<=', today())
@@ -88,7 +88,58 @@ class NotificationController extends Controller
             ]);
             SendFcmPushNotification::dispatch($task->assigned_to, $title, $message, [
                 'task_id' => (string) $task->id,
+                'task_title' => $task->title,
+                'assigned_to' => (string) $task->assigned_to,
+                'status' => (string) $task->status,
                 'type' => $type,
+            ]);
+        }
+    }
+
+    public function sendActiveTaskReminders(): void
+    {
+        $now = now();
+        $officeStart = $now->copy()->setTime(9, 30);
+        $officeEnd = $now->copy()->setTime(18, 0);
+
+        if ($now->lt($officeStart) || $now->gte($officeEnd)) {
+            return;
+        }
+
+        $windowStart = $now->copy()->startOfHour()->setTime($now->hour, 30);
+        $windowEnd = $windowStart->copy()->addHour();
+        $tasks = Task::whereIn('status', ['Pending', 'In Progress'])
+            ->whereNotNull('assigned_to')
+            ->whereHas('assignee', fn ($query) => $query->where('status', 'active'))
+            ->with('assignee')
+            ->get();
+
+        foreach ($tasks as $task) {
+            $alreadySent = AppNotification::where('user_id', $task->assigned_to)
+                ->where('task_id', $task->id)
+                ->where('type', 'active_task_reminder')
+                ->where('created_at', '>=', $windowStart)
+                ->where('created_at', '<', $windowEnd)
+                ->exists();
+            if ($alreadySent) {
+                continue;
+            }
+
+            $title = 'Active task reminder';
+            $message = $task->title . ' is still ' . strtolower($task->status) . '. Please update the task.';
+            AppNotification::create([
+                'user_id' => $task->assigned_to,
+                'task_id' => $task->id,
+                'title' => $title,
+                'message' => $message,
+                'type' => 'active_task_reminder',
+            ]);
+            SendFcmPushNotification::dispatch($task->assigned_to, $title, $message, [
+                'task_id' => (string) $task->id,
+                'task_title' => $task->title,
+                'assigned_to' => (string) $task->assigned_to,
+                'status' => (string) $task->status,
+                'type' => 'active_task_reminder',
             ]);
         }
     }
