@@ -1111,8 +1111,15 @@
         }
 
         function getWebAuthHeaders(extraHeaders = {}) {
+            const path = window.location.pathname;
+            const roleToken = path.startsWith('/admin/')
+                ? sessionStorage.getItem('auth_admin_token')
+                : (path.startsWith('/employee/')
+                    ? sessionStorage.getItem('auth_employee_token')
+                    : null);
+
             return {
-                'Authorization': `Bearer ${sessionStorage.getItem('auth_token') || ''}`,
+                'Authorization': `Bearer ${roleToken || sessionStorage.getItem('auth_token') || ''}`,
                 'Accept': 'application/json',
                 ...extraHeaders
             };

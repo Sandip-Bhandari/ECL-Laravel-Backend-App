@@ -212,7 +212,7 @@
 @push('scripts')
 <script nonce="{{ $cspNonce }}">
     document.addEventListener('DOMContentLoaded', async () => {
-        const token = sessionStorage.getItem('auth_token');
+        const token = sessionStorage.getItem('auth_token') || sessionStorage.getItem('auth_admin_token');
         if (!token) {
             window.location.replace('/login');
             return;
@@ -238,40 +238,31 @@
     }
 
     async function loadDropdownData() {
-        const headers = {
-            'Authorization': 'Bearer ' + sessionStorage.getItem('auth_token'),
-            'Accept': 'application/json'
-        };
-
         try {
             const [empRes] = await Promise.all([
-                fetch(window.eclApiUrl('/api/employees'), { headers }),
-                loadDepartmentOptions(headers)
+                apiFetch('/api/employees'),
+                loadDepartmentOptions()
             ]);
 
             if (empRes.ok) {
                 const empData = await empRes.json();
                 const employees = Array.isArray(empData) ? empData : (empData.employees || empData.data || []);
                 const empSelect = document.getElementById('pageEmpSelect');
+                empSelect.innerHTML = '<option value="">Select Employee</option>';
                 employees.forEach(emp => {
                     empSelect.insertAdjacentHTML('beforeend', `<option value="${Number(emp.id)}">${escapeHtml(emp.name)} (${escapeHtml(emp.designation || 'Staff')})</option>`);
                 });
             } else {
-                throw new Error('Unable to load employees.');
+                const error = await empRes.json();
+                throw new Error(error.message || 'Unable to load employees.');
             }
         } catch (err) {
             window.alert(err.message || 'Unable to load task assignment options.');
         }
     }
 
-    async function loadDepartmentOptions(headers) {
-        const requestHeaders = headers || {
-            'Authorization': 'Bearer ' + sessionStorage.getItem('auth_token'),
-            'Accept': 'application/json'
-        };
-        const response = await fetch(window.eclApiUrl('/api/departments?include_inactive=1'), {
-            headers: requestHeaders
-        });
+    async function loadDepartmentOptions() {
+        const response = await apiFetch('/api/departments?include_inactive=1');
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to load departments.');
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Message;
+use App\Models\AppNotification;
 use App\Models\DeviceToken;
 use App\Models\Task;
 use App\Models\User;
@@ -49,6 +50,8 @@ class TaskNotificationTest extends TestCase
             $response->json('task.id'),
             status: 'Pending'
         );
+        $this->assertSame((string) $employee->id, $push->messages[0]['data']['assigned_to']);
+        $this->assertSame('Assigned task', $push->messages[0]['data']['task_title']);
     }
 
     public function test_task_detail_edits_notify_the_other_participant(): void
@@ -115,6 +118,9 @@ class TaskNotificationTest extends TestCase
             'task_assignment_updated',
             $task->id
         );
+        $previousAssigneePush = collect($push->messages)->firstWhere('user_id', $previousAssignee->id);
+        $this->assertSame((string) $newAssignee->id, $previousAssigneePush['data']['assigned_to']);
+        $this->assertSame((string) $previousAssignee->id, $previousAssigneePush['data']['previous_assignee_id']);
     }
 
     public function test_status_changes_notify_the_other_participant(): void
@@ -153,6 +159,7 @@ class TaskNotificationTest extends TestCase
             $task->id,
             'Approval for Completed'
         );
+        $this->assertSame((string) $employee->id, $push->messages[0]['data']['assigned_to']);
         $this->assertPush(
             $push,
             $employee->id,
@@ -263,8 +270,63 @@ class TaskNotificationTest extends TestCase
             $employee->id,
             'Task Deleted',
             'Task "Sample task" was deleted.',
-            'task_deleted'
+            'task_deleted',
+            $task->id
         );
+    }
+
+    public function test_active_task_reminders_repeat_hourly_during_office_hours_only(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', $manager->id);
+        $this->createTask($manager, $employee, 'Pending');
+        $this->createTask($manager, $employee, 'In Progress');
+        $this->createTask($manager, $employee, 'Approval for Completed');
+        $this->createTask($manager, $employee, 'Completed');
+        $push = $this->fakePush();
+        $controller = app(\App\Http\Controllers\Api\NotificationController::class);
+
+        $this->travelTo(now()->setTime(9, 29));
+        $controller->sendActiveTaskReminders();
+        $this->assertSame(0, AppNotification::where('type', 'active_task_reminder')->count());
+
+        $this->travelTo(now()->setTime(9, 30));
+        $controller->sendActiveTaskReminders();
+        $controller->sendActiveTaskReminders();
+
+        $this->assertSame(2, AppNotification::where('type', 'active_task_reminder')->count());
+        $this->assertCount(2, $push->messages);
+
+        $this->travelTo(now()->setTime(10, 30));
+        $controller->sendActiveTaskReminders();
+        $this->assertSame(4, AppNotification::where('type', 'active_task_reminder')->count());
+        $this->assertCount(4, $push->messages);
+
+        $this->travelTo(now()->setTime(17, 30));
+        $controller->sendActiveTaskReminders();
+        $this->assertSame(6, AppNotification::where('type', 'active_task_reminder')->count());
+        $this->assertCount(6, $push->messages);
+
+        $this->travelTo(now()->setTime(18, 0));
+        $controller->sendActiveTaskReminders();
+        $this->assertSame(6, AppNotification::where('type', 'active_task_reminder')->count());
+        $this->assertCount(6, $push->messages);
+    }
+
+    public function test_employee_can_fetch_only_active_tasks_for_notification_sync(): void
+    {
+        $manager = $this->createUser('manager@example.test', 'manager');
+        $employee = $this->createUser('employee@example.test', 'employee', $manager->id);
+        $this->createTask($manager, $employee, 'Pending');
+        $this->createTask($manager, $employee, 'In Progress');
+        $this->createTask($manager, $employee, 'Approval for Completed');
+        $this->createTask($manager, $employee, 'Completed');
+
+        $this->actingAs($employee, 'sanctum')
+            ->getJson('/api/employee/tasks?active_only=1&per_page=100')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('total', 2);
     }
 
     public function test_chat_messages_notify_the_other_task_participant(): void
@@ -348,6 +410,46 @@ class TaskNotificationTest extends TestCase
         app(FcmPushService::class)->sendToUser($user->id, 'Title', 'Body');
 
         $this->assertSame(2, $attempts);
+    }
+
+    public function test_android_fcm_messages_are_high_priority_data_only(): void
+    {
+        $user = $this->createUser('employee@example.test', 'employee');
+        DeviceToken::create([
+            'user_id' => $user->id,
+            'device_token' => str_repeat('a', 150),
+            'platform' => 'android',
+        ]);
+        DeviceToken::create([
+            'user_id' => $user->id,
+            'device_token' => str_repeat('b', 150),
+            'platform' => 'ios',
+        ]);
+
+        $messages = [];
+        $messaging = $this->createMock(\Kreait\Firebase\Contract\Messaging::class);
+        $messaging->expects($this->exactly(2))
+            ->method('send')
+            ->willReturnCallback(function ($message) use (&$messages): array {
+                $messages[] = $message->jsonSerialize();
+
+                return [];
+            });
+        $this->app->instance(\Kreait\Firebase\Contract\Messaging::class, $messaging);
+
+        app(FcmPushService::class)->sendToUser($user->id, 'Task update', 'Task changed.', [
+            'type' => 'task_status',
+        ]);
+
+        $androidMessage = collect($messages)->first(fn (array $message) => isset($message['android']));
+        $iosMessage = collect($messages)->first(fn (array $message) => isset($message['notification']));
+        $this->assertNotNull($androidMessage);
+        $this->assertArrayNotHasKey('notification', $androidMessage);
+        $this->assertSame('high', $androidMessage['android']['priority']);
+        $this->assertSame('Task update', $androidMessage['data']['title']);
+        $this->assertSame('Task changed.', $androidMessage['data']['body']);
+        $this->assertNotNull($iosMessage);
+        $this->assertSame('Task update', $iosMessage['notification']['title']);
     }
 
     private function fakePush(): RecordingFcmPushService

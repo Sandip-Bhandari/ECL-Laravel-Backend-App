@@ -1,6 +1,8 @@
 # ECL API Quick Reference
 
-Base URL: `http://HOST:8000/api`
+Production base URL: `https://YOUR_API_HOST/api`
+
+For local development, use your local Laravel API URL.
 
 All authenticated endpoints use `Authorization: Bearer TOKEN`.
 
@@ -13,7 +15,7 @@ All authenticated endpoints use `Authorization: Bearer TOKEN`.
 ```
 
 Returns a Sanctum bearer token. A password is required for every role. New and updated passwords must be at least 12 characters; OTP login is not used.
-The token expires 48 hours after login and is not extended by API activity. Login with valid credentials on an inactive account returns HTTP 403 with an admin-contact message.
+The token expires 60 minutes after login and is not extended by API activity. Login with valid credentials on an inactive account returns HTTP 403 with an admin-contact message.
 
 ## Dashboard
 
@@ -29,7 +31,7 @@ Returns:
 - employee_discussions
 - active_workforce
 
-Department records are shared organization-wide. `GET /departments` returns the same active department list regardless of the signed-in user.
+Department records are shared organization-wide. `GET /departments` requires authentication and returns the same active department list regardless of the signed-in user. Only administrators can request inactive departments with `?include_inactive=1`.
 
 ## Employees
 
@@ -53,6 +55,7 @@ Department records are shared organization-wide. `GET /departments` returns the 
 
 Employees automatically receive only their assigned tasks. Dashboard access is restricted to administrators and managers.
 Task and employee-task lists use Laravel pagination (25 records by default, maximum 100). Chat message lists return up to 50 records per page with pagination metadata.
+`GET /employee/tasks?active_only=1&per_page=100` returns only the signed-in employee's `Pending` and `In Progress` tasks, with the same pagination metadata.
 
 ## Create task
 
@@ -98,6 +101,7 @@ When changing an employee's email or password with `PUT /employees/{id}`, includ
 ```
 
 The Android app obtains an FCM registration token and the authenticated API stores it for the signed-in user. Task assignment and task status updates send push notifications to registered devices.
+Active-task reminders are sent hourly from 9:30 AM through 5:30 PM India time for tasks in `Pending` or `In Progress`. The Android app keeps one ongoing notification per active task and removes it when completion is requested, the task is reassigned/deleted, or the task leaves an active status.
 
 To enable delivery from Laravel:
 

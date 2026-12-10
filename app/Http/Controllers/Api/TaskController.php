@@ -74,10 +74,18 @@ class TaskController extends Controller
     public function getEmployeeTasks(Request $request)
     {
         $user = $request->user();
-        $request->validate(['per_page' => 'sometimes|integer|min:1|max:100']);
+        $request->validate([
+            'per_page' => 'sometimes|integer|min:1|max:100',
+            'active_only' => 'sometimes|boolean',
+        ]);
 
-        $tasks = Task::with(['department', 'assignee', 'creator', 'attachments'])
-            ->where('assigned_to', $user->id)
+        $query = Task::with(['department', 'assignee', 'creator', 'attachments'])
+            ->where('assigned_to', $user->id);
+        if ($request->boolean('active_only')) {
+            $query->whereIn('status', ['Pending', 'In Progress']);
+        }
+
+        $tasks = $query
             ->latest()
             ->paginate($request->integer('per_page', 25));
         $tasks->getCollection()->transform(fn ($task) => $this->payload($task));
@@ -322,7 +330,10 @@ class TaskController extends Controller
                         'Task Assignment Updated',
                         'The assignment changed for "' . $task->title . '".',
                         'task_assignment_updated',
-                        ['status' => (string) $task->status]
+                        [
+                            'status' => (string) $task->status,
+                            'previous_assignee_id' => (string) $oldAssignee,
+                        ]
                     );
                 }
             }
@@ -451,7 +462,12 @@ class TaskController extends Controller
                     null,
                     'Task Deleted',
                     'Task "' . $task->title . '" was deleted.',
-                    'task_deleted'
+                    'task_deleted',
+                    [
+                        'task_id' => (string) $task->id,
+                        'task_title' => $task->title,
+                        'assigned_to' => (string) ($task->assigned_to ?? ''),
+                    ]
                 );
             }
 
@@ -489,6 +505,11 @@ class TaskController extends Controller
             $pushData = $data;
             if ($taskId !== null) {
                 $pushData['task_id'] = (string) $taskId;
+                $task = Task::query()->find($taskId);
+                if ($task) {
+                    $pushData['task_title'] = $task->title;
+                    $pushData['assigned_to'] = (string) ($task->assigned_to ?? '');
+                }
             }
             $pushData['type'] = $type;
 

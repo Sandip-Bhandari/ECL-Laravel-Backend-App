@@ -104,6 +104,7 @@ class AuthController extends Controller
             'token'            => $primaryToken,          // Fallback / Primary token
             'admin_token'      => $adminToken,            // Dual-role admin token
             'employee_token'   => $employeeToken,         // Dual-role employee token
+            'token_expires_at' => $tokenExpiresAt->toISOString(),
             'role'             => $user->role,          
             'has_admin_access' => $isAdminAccess,
             'is_dual_role'     => $isDualRole,

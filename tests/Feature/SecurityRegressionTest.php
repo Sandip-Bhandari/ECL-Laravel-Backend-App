@@ -120,6 +120,10 @@ class SecurityRegressionTest extends TestCase
         $expiresAt = DB::table('personal_access_tokens')
             ->where('id', $tokenId)
             ->value('expires_at');
+        $this->assertSame(
+            strtotime($expiresAt),
+            \Illuminate\Support\Carbon::parse($response->json('token_expires_at'))->timestamp
+        );
 
         $this->travel(30)->minutes();
         auth()->forgetGuards();
@@ -155,6 +159,16 @@ class SecurityRegressionTest extends TestCase
         $this->assertStringNotContainsString('script-src-attr \'unsafe-inline\'', $policy);
         $this->assertTrue($response->headers->has('X-Frame-Options'));
         $this->assertMatchesRegularExpression('/nonce="[A-Za-z0-9+\\/=]+"/', $response->getContent());
+    }
+
+    public function test_privacy_policy_is_public_and_explains_data_and_deletion_requests(): void
+    {
+        $this->get('/security-policy')
+            ->assertOk()
+            ->assertSee('Information processed')
+            ->assertSee('Firebase Cloud Messaging')
+            ->assertSee('request access, correction, or deletion')
+            ->assertSee('https://sandip-bhandari.github.io/Sandip-Bhandari/contact.html');
     }
 
     public function test_super_admin_receives_an_admin_token(): void
@@ -400,6 +414,7 @@ class SecurityRegressionTest extends TestCase
     public function test_department_list_can_show_existing_inactive_entries_and_create_missing_departments(): void
     {
         $admin = $this->createUser('admin@example.test', 'admin');
+        $employee = $this->createUser('employee@example.test', 'employee');
         $active = Department::create(['name' => 'Active Operations', 'code' => 'ACT']);
         $inactive = Department::create([
             'name' => 'Legacy Operations',
@@ -408,11 +423,20 @@ class SecurityRegressionTest extends TestCase
         ]);
 
         $this->getJson('/api/departments')
+            ->assertUnauthorized();
+
+        $this->actingAs($employee, 'sanctum')
+            ->getJson('/api/departments')
             ->assertOk()
             ->assertJsonCount(1)
             ->assertJsonFragment(['id' => $active->id, 'name' => 'Active Operations']);
 
-        $this->getJson('/api/departments?include_inactive=1')
+        $this->actingAs($employee, 'sanctum')
+            ->getJson('/api/departments?include_inactive=1')
+            ->assertForbidden();
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/departments?include_inactive=1')
             ->assertOk()
             ->assertJsonCount(2)
             ->assertJsonFragment(['id' => $inactive->id, 'name' => 'Legacy Operations', 'is_active' => false]);
